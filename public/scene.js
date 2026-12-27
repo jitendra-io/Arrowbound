@@ -1,0 +1,913 @@
+import * as T from './three.module.js';
+import { archerBody, DISTANCE, LAUNCH_HEIGHT, trajectory, crosswind, DRAW_SECONDS } from './rules.js';
+import { makeChargeAudio, makeDisplacementPass, makeEffects } from './effects.js';
+import { makeArrow, makeFirstPersonBow } from './archery.js';
+import { makeGorge } from './gorge.js';
+
+const themes = {
+  forest: { sky: 0x9aa886, fog: 0x7d987d, ground: 0x526348, path: 0x8a805c, rock: 0x59665a, leaves: [0x263f2c, 0x395639, 0x516741, 0x64794c], sun: 0xffdf9e },
+  waterfall: { sky: 0x9eb9bc, fog: 0x83a6a2, ground: 0x526759, path: 0x89948a, rock: 0x596e71, leaves: [0x244842, 0x3c6353, 0x59816a, 0x79987d], sun: 0xffe4b7 },
+  mountains: { sky: 0x9aaac1, fog: 0xa0adbe, ground: 0x809397, path: 0x9b9f98, rock: 0x556278, leaves: [0x334e51, 0x426065, 0x5f797e, 0x71878b], sun: 0xffd0a0 }
+};
+
+function randomSource(seed) {
+  return () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+const materials = new Map();
+const material = color => {
+  if (!materials.has(color)) materials.set(color, new T.MeshStandardMaterial({ color, roughness: 0.86, flatShading: true }));
+  return materials.get(color);
+};
+const rockGeo = new T.IcosahedronGeometry(1, 0);
+const crownGeo = new T.IcosahedronGeometry(1, 1);
+const trunkGeo = new T.CylinderGeometry(0.58, 1, 1, 7);
+const coneGeo = new T.ConeGeometry(1, 1, 7);
+const blockGeo = new T.BoxGeometry(1, 1, 1);
+function mesh(parent, geometry, color, x, y, z, sx = 1, sy = 1, sz = 1) {
+  const item = new T.Mesh(geometry, material(color));
+  item.position.set(x, y, z);
+  item.scale.set(sx, sy, sz);
+  parent.add(item);
+  return item;
+}
+
+function groundMaterial() {
+  const ground = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.94 });
+  ground.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec2 groundPoint;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n groundPoint = position.xz;');
+    shader.fragmentShader = `
+      varying vec2 groundPoint;
+      float gritHash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7))) * 43758.5453); }
+      float gritNoise(vec2 p) {
+        vec2 base = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(gritHash(base),gritHash(base+vec2(1,0)),f.x),
+          mix(gritHash(base+vec2(0,1)),gritHash(base+1.0),f.x),f.y);
+      }
+    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+        #include <color_fragment>
+        float soil = gritNoise(groundPoint * 5.7) * 0.61 + gritNoise(groundPoint * 28.0) * 0.39;
+        float patches = gritNoise(groundPoint * 1.2 + vec2(22.4,9.7));
+        float pebbles = smoothstep(0.67,0.93,gritNoise(groundPoint * 17.0) * 0.77 + soil * 0.23);
+        diffuseColor.rgb *= 0.72 + soil * 0.35 + patches * 0.21 - pebbles * 0.20;
+      `);
+  };
+  ground.customProgramCacheKey = () => 'terrain-grit';
+  return ground;
+}
+
+function atmosphere(world, theme, random, clock) {
+  const snow = theme === 'mountains';
+  const positions = [];
+  const offsets = [];
+  for (let i = 0; i < (snow ? 440 : 215); i++) {
+    positions.push((random() - 0.5) * 44, random() * 11, 9 - random() * 68);
+    offsets.push(random(), random());
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('seed', new T.Float32BufferAttribute(offsets, 2));
+  const material = new T.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { clock, snow: { value: snow ? 1 : 0 } },
+    vertexShader: `
+      uniform float clock, snow;
+      attribute vec2 seed;
+      varying float alpha;
+      void main() {
+        vec3 p = position;
+        p.x = mod(p.x + 22.0 + clock * (0.29 + snow * 0.44), 44.0) - 22.0;
+        p.x += sin(clock * 0.63 + seed.x * 51.0) * 0.52;
+        p.y = mod(p.y + 11.0 + clock * (0.10 - snow * (0.56 + seed.y * 0.44)), 11.0);
+        vec4 view = modelViewMatrix * vec4(p,1.0);
+        gl_Position = projectionMatrix * view;
+        gl_PointSize = clamp((11.0 + seed.y * (17.0 + snow * 12.0)) / max(2.0,-view.z),1.0,4.4);
+        alpha = (1.0 - smoothstep(22.0,62.0,-view.z)) * smoothstep(0.5,2.9,-view.z)
+          * (0.18 + seed.x * 0.30 + snow * 0.10);
+      }`,
+    fragmentShader: `
+      uniform float snow;
+      varying float alpha;
+      void main() {
+        float falloff = 1.0 - smoothstep(0.09,0.50,length(gl_PointCoord - 0.5));
+        gl_FragColor = vec4(mix(vec3(0.74,0.66,0.37),vec3(0.79,0.87,0.98),snow), alpha * falloff * falloff);
+        #include <colorspace_fragment>
+      }`
+  });
+  const dust = new T.Points(geometry, material);
+  dust.frustumCulled = false;
+  world.add(dust);
+}
+
+function contactShadow(world) {
+  const shadow = new T.Mesh(new T.PlaneGeometry(4.3, 2.7), new T.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      void main() {
+        float shade = 1.0 - smoothstep(0.11,0.51,length(vUv - 0.5));
+        gl_FragColor = vec4(0.045,0.052,0.040,shade * shade * 0.48);
+        #include <colorspace_fragment>
+      }`
+  }));
+  shadow.rotation.x = -Math.PI / 2;
+  world.add(shadow);
+  return shadow;
+}
+
+function mountainRange(world, random, end) {
+  const coordinates = [];
+  const tones = [];
+  const triangles = [];
+  const stone = new T.Color(0x46546a);
+  const snow = new T.Color(0xccdbdf);
+  const rings = 15;
+  const sides = 31;
+  for (let peak = 0; peak < 14; peak++) {
+    const centerX = -110 + peak * 16.5;
+    const centerZ = end === 0 ? -78 - random() * 44 : 58 + random() * 51;
+    const height = (end === 0 ? 23 : 32) + random() * 40;
+    const width = 17 + random() * 15;
+    const phase = random() * Math.PI * 2;
+    const slopeX = (random() - 0.5) * 16;
+    const slopeZ = (random() - 0.5) * 9;
+    const first = coordinates.length / 3;
+    for (let ring = 0; ring <= rings; ring++) {
+      const altitude = ring / rings;
+      for (let segment = 0; segment <= sides; segment++) {
+        const angle = segment / sides * Math.PI * 2;
+        const serration = Math.sin(angle * 5 + phase) * 0.17 + Math.sin(angle * 9 - phase * 2.4) * 0.093;
+        const gully = Math.cos(angle * 14 + phase + Math.sin(altitude * 8.2) * 0.62) * 0.079;
+        const radius = (1 - altitude) ** 1.05 * width * (1 + serration + gully) + 0.10;
+        const baseY = altitude * height - 3.1;
+        const ridge = (Math.sin(angle * 3.0 + phase) * 0.37 + Math.sin(angle * 7.0 - phase) * 0.17) * Math.sin(altitude * Math.PI) * 8.1;
+        const snowline = 0.68 + Math.sin(angle * 2 + phase) * 0.12 + Math.sin(angle * 9 - phase) * 0.07;
+        const color = stone.clone().lerp(snow, T.MathUtils.smoothstep(altitude, snowline, snowline + 0.08));
+        const rockShade = 0.78 + (0.5 + 0.5 * Math.cos(angle * 3.1 + phase)) * 0.19 + gully;
+        coordinates.push(centerX + slopeX * altitude + Math.cos(angle) * radius, baseY + ridge,
+          centerZ + slopeZ * altitude + Math.sin(angle) * radius * 0.59);
+        color.multiplyScalar(rockShade);
+        tones.push(color.r,color.g,color.b);
+        if (ring && segment) {
+          const a = first + (ring - 1) * (sides + 1) + segment - 1;
+          const b = a + sides + 1;
+          triangles.push(a,b,a+1,b,b+1,a+1);
+        }
+      }
+    }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(coordinates,3));
+  geometry.setAttribute('color', new T.Float32BufferAttribute(tones,3));
+  geometry.setIndex(triangles);
+  geometry.computeVertexNormals();
+  world.add(new T.Mesh(geometry, new T.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true, side: T.DoubleSide })));
+}
+
+function makeEnvironment(theme) {
+  const palette = themes[theme];
+  const random = randomSource(206 + theme.length);
+  const scene = new T.Scene();
+  scene.background = new T.Color(palette.sky);
+  scene.fog = new T.FogExp2(palette.fog, theme === 'forest' ? 0.013 : 0.010);
+  scene.add(new T.HemisphereLight(0xfff4da, 0x536675, theme === 'waterfall' ? 2 : 1.61));
+  const sunlight = new T.DirectionalLight(palette.sun, theme === 'waterfall' ? 2.25 : 2.70);
+  sunlight.position.set(-17, 27, -26);
+  scene.add(sunlight);
+  const fill = new T.DirectionalLight(0xb7d8d0, 0.55);
+  fill.position.set(12, 9, 9);
+  scene.add(fill);
+
+  const world = new T.Group();
+  scene.add(world);
+  if (theme === 'waterfall') {
+    const gorge = makeGorge(scene, world, sunlight, random);
+    return { scene, world, terrain: gorge.terrain, gorge, sunlight };
+  }
+  sunlight.castShadow = true;
+  sunlight.position.set(-17,24,-29);
+  sunlight.target.position.set(0,0,-17);
+  scene.add(sunlight.target);
+  sunlight.shadow.mapSize.set(2048,2048);
+  Object.assign(sunlight.shadow.camera,{left:-31,right:31,top:30,bottom:-30,near:0.6,far:95});
+  sunlight.shadow.camera.updateProjectionMatrix();
+  sunlight.shadow.bias = -0.0002;
+  sunlight.shadow.normalBias = 0.046;
+  sunlight.shadow.autoUpdate = false;
+  sunlight.shadow.needsUpdate = true;
+  const clock = { value: 0 };
+  const wind = { value: 0 };
+  const floor = new T.PlaneGeometry(200, 215, 66, 66);
+  floor.rotateX(-Math.PI / 2);
+  const positions = floor.attributes.position;
+  const colors = [];
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i);
+    const z = positions.getZ(i) - 25;
+    const clearing = Math.abs(x - Math.sin(z * 0.1) * 1.8);
+    const height = clearing < 7 ? -0.08 : Math.sin(x * 0.24) * Math.cos(z * 0.19) * 1.25 + (random() - 0.5) * 0.78;
+    positions.setXYZ(i, x, height, z);
+    const color = new T.Color(clearing < 3 + random() * 1.9 ? palette.path : palette.ground);
+    color.multiplyScalar(0.73 + random() * 0.46);
+    colors.push(color.r, color.g, color.b);
+  }
+  floor.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  floor.computeVertexNormals();
+  const terrain = new T.Mesh(floor, groundMaterial());
+  terrain.receiveShadow = true;
+  world.add(terrain);
+
+  for (let i = 0; i < 185; i++) {
+    const x = (random() < 0.5 ? -1 : 1) * ((theme === 'forest' ? 9.7 : 7.7) + random() * 47);
+    const z = 45 - random() * 159;
+    const size = 0.55 + random() * 1.15;
+    const height = size * (6 + random() * 6);
+    const base = -0.7;
+    mesh(world, trunkGeo, theme === 'forest' ? 0x443a29 : 0x4d4b3b, x, height / 2 + base, z, size * 0.39, height, size * 0.37);
+    if (theme === 'forest') {
+      for (let j = 0; j < 4; j++) {
+        const crown = mesh(world, crownGeo, palette.leaves[j], x + (random() - 0.5) * size * 4, base + height * (0.65 + j * 0.14), z + (random() - 0.5) * size * 4, size * (3.1 - j * 0.38), size * 2.5, size * (3.0 - j * 0.32));
+        crown.rotation.y = random() * 6;
+      }
+    } else {
+      for (let j = 0; j < 3; j++) {
+        const crown = mesh(world, coneGeo, palette.leaves[j], x, height * (0.45 + j * 0.22), z, size * (2.35 - j * 0.52), height * 0.56, size * (2.35 - j * 0.52));
+        crown.rotation.y = random() * 6;
+      }
+    }
+  }
+
+  const stoneCount = 190;
+  const stones = new T.InstancedMesh(rockGeo, material(palette.rock), stoneCount);
+  const transform = new T.Object3D();
+  for (let i = 0; i < stoneCount; i++) {
+    const x = (random() - 0.5) * 82;
+    const z = 11 - random() * 108;
+    const scale = Math.abs(x) < 6 ? 0.12 + random() * 0.21 : 0.24 + random() ** 3 * 2.6;
+    transform.position.set(x, -0.22, z);
+    transform.rotation.set(random(), random() * 7, random());
+    transform.scale.set(scale * 1.55, scale, scale * 1.2);
+    transform.updateMatrix();
+    stones.setMatrixAt(i, transform.matrix);
+    stones.setColorAt(i, new T.Color().setScalar(0.7 + random() * 0.43));
+  }
+  stones.castShadow = stones.receiveShadow = true;
+  world.add(stones);
+
+  const grassGeo = new T.BufferGeometry();
+  const blades = [];
+  const flex = [];
+  for (let i = 0; i < 4200; i++) {
+    const x = (random() - 0.5) * 54;
+    const z = 12 - random() * 83;
+    const edge = Math.abs(x - Math.sin(z * 0.1) * 1.8);
+    if (edge < 3.5 || edge > 19) continue;
+    const y = edge < 7 ? -0.09 : Math.sin(x * 0.24) * Math.cos(z * 0.19) * 1.25 - 0.15;
+    const h = 0.16 + random() * 0.64;
+    blades.push(x - 0.07, y, z, x + 0.09, y, z, x + (random() - 0.5) * 0.29, y + h, z + 0.08);
+    flex.push(0, 0, h);
+  }
+  grassGeo.setAttribute('position', new T.Float32BufferAttribute(blades, 3));
+  grassGeo.computeVertexNormals();
+  grassGeo.setAttribute('flex', new T.Float32BufferAttribute(flex, 1));
+  const grassMaterial = new T.MeshStandardMaterial({ color: palette.leaves[3], side: T.DoubleSide, roughness: 1 });
+  grassMaterial.onBeforeCompile = shader => {
+    shader.uniforms.clock = clock;
+    shader.uniforms.wind = wind;
+    shader.vertexShader = 'attribute float flex; uniform float clock, wind;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      float breeze = sin(clock * 2.1 + position.x * 0.36 + position.z * 0.55) * 0.17
+        + sin(clock * 4.6 + position.z * 0.74) * 0.046;
+      transformed.x += flex * (wind * 0.11 + breeze);
+      transformed.z += flex * breeze * 0.51;
+    `);
+  };
+  grassMaterial.customProgramCacheKey = () => 'terrain-grass-wind';
+  const grass = new T.Mesh(grassGeo, grassMaterial);
+  grass.receiveShadow = true;
+  world.add(grass);
+
+  if (theme === 'mountains') {
+    mountainRange(world, random, 0);
+    mountainRange(world, random, 1);
+  }
+
+  const batches = new Map();
+  for (const item of world.children) {
+    if (!item.isMesh || item.isInstancedMesh) continue;
+    const key = item.geometry.id + ':' + item.material.id;
+    if (!batches.has(key)) batches.set(key, []);
+    batches.get(key).push(item);
+  }
+  for (const items of batches.values()) {
+    const shadows = [trunkGeo,crownGeo,coneGeo].includes(items[0].geometry);
+    if (items.length < 4) {
+      for (const item of items) {
+        item.castShadow = shadows;
+        item.receiveShadow = shadows;
+      }
+      continue;
+    }
+    const batch = new T.InstancedMesh(items[0].geometry, items[0].material, items.length);
+    batch.castShadow = batch.receiveShadow = shadows;
+    items.forEach((item, index) => {
+      item.updateMatrix();
+      batch.setMatrixAt(index, item.matrix);
+      world.remove(item);
+    });
+    batch.computeBoundingSphere();
+    world.add(batch);
+  }
+  atmosphere(world, theme, random, clock);
+  return { scene, world, terrain, clock, wind, sunlight };
+}
+
+function limb(parent, start, end, width, color) {
+  const a = new T.Vector3(...start);
+  const b = new T.Vector3(...end);
+  const center = a.clone().lerp(b, 0.5);
+  const piece = mesh(parent, trunkGeo, color, center.x, center.y, center.z, width, a.distanceTo(b), width);
+  piece.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), b.sub(a).normalize());
+  return piece;
+}
+
+function makeOpponent(world) {
+  const rival = new T.Group();
+  const armor = new T.Group();
+  rival.add(armor);
+  world.add(rival);
+  const dark = 0x192d32;
+  const leather = 0x644739;
+  mesh(armor, crownGeo, dark, ...archerBody.torso.center, ...archerBody.torso.radii);
+  mesh(armor, crownGeo, 0x253d40, ...archerBody.head.center, ...archerBody.head.radii);
+  mesh(armor, crownGeo, 0x101e25, 0.09, 4.02, 0.3, 0.39, 0.32, 0.19);
+  for (const side of [-1, 1]) {
+    const visor = mesh(armor, blockGeo, 0xa8e2cd, 0.09 + side * 0.155, 4.05, 0.476, 0.19, 0.058, 0.027);
+    visor.rotation.z = side * 0.12;
+  }
+  for (const [from, to, width, glove] of archerBody.limbs) limb(armor, from, to, width, glove ? leather : dark);
+  mesh(armor, crownGeo, dark, -0.53, 0.19, 0.49, 0.25, 0.19, 0.47);
+  mesh(armor, crownGeo, dark, 0.59, 0.18, -0.14, 0.25, 0.18, 0.43);
+  const sash = limb(armor, [0.30, 3.15, 0.29], [-0.27, 2.19, 0.25], 0.097, 0xa96648);
+  sash.material = sash.material.clone();
+  const stuckArrows = [new T.Group(), new T.Group()];
+  armor.add(...stuckArrows);
+  limb(armor, [-0.38, 2.22, 0.15], [0.40, 2.22, 0.15], 0.115, leather);
+  const rivalBow = makeBow(armor);
+  rivalBow.position.set(0.56, 3.14, 0.45);
+  rivalBow.rotation.z = -0.45;
+  rivalBow.scale.setScalar(0.82);
+  return { rival, armor, sash, stuckArrows };
+}
+
+function makeWall(world, theme) {
+  const width = 16.4;
+  const height = 4.8;
+  const front = new T.Vector3(0, height / 2, -DISTANCE - 1.9);
+  const color = new T.Color(themes[theme].rock);
+  mesh(world, blockGeo, color.getHex(), 0, height / 2, front.z - 0.51, width, height, 0.99);
+  for (let row = 0; row < 5; row++) {
+    for (let column = 0; column < 12; column++) {
+      const x = (column + 0.5) * width / 12 - width / 2;
+      const offset = row % 2 ? 0.085 : -0.085;
+      const shade = color.clone().multiplyScalar(0.75 + ((column * 37 + row * 11) % 19) / 35);
+      mesh(world, blockGeo, shade.getHex(), x + offset, (row + 0.5) * height / 5, front.z - 0.12, width / 12 - 0.06, height / 5 - 0.049, 0.24);
+    }
+  }
+  mesh(world, blockGeo, color.clone().multiplyScalar(1.16).getHex(), 0, height, front.z - 0.38, width + 0.34, 0.24, 1.13);
+  return { width, height, front };
+}
+
+function makeBow(world) {
+  const bow = new T.Group();
+  const curve = new T.CatmullRomCurve3([
+    new T.Vector3(-0.08, -1.1, -0.08), new T.Vector3(0.18, -0.69, 0.12),
+    new T.Vector3(0.28, 0, 0.21), new T.Vector3(0.17, 0.68, 0.12),
+    new T.Vector3(-0.09, 1.19, -0.11)
+  ]);
+  mesh(bow, new T.TubeGeometry(curve, 24, 0.075, 6, false), 0x8a593d, 0, 0, 0);
+  mesh(bow, trunkGeo, 0x393528, 0.27, 0, 0.21, 0.105, 0.38, 0.105);
+  const stringGeo = new T.BufferGeometry().setFromPoints([curve.getPoint(0), new T.Vector3(-0.1, 0.02, 0.5), curve.getPoint(1)]);
+  bow.add(new T.Line(stringGeo, new T.LineBasicMaterial({ color: 0xeee0b6 })));
+  world.add(bow);
+  bow.position.set(-0.86, 3.45, 5.5);
+  bow.scale.setScalar(0.62);
+  bow.rotation.z = 0.24;
+  return bow;
+}
+
+function disposeEnvironment(environment) {
+  if (!environment) return;
+  environment.gorge?.dispose();
+  if (!environment.gorge) environment.sunlight?.shadow.dispose();
+  const shared = new Set([rockGeo, crownGeo, trunkGeo, coneGeo, blockGeo]);
+  const sharedMaterials = new Set(materials.values());
+  environment.scene.traverse(item => {
+    if (item.geometry && !shared.has(item.geometry)) item.geometry.dispose();
+    if (Array.isArray(item.material)) item.material.forEach(part => part.dispose());
+    else if (item.material && !sharedMaterials.has(item.material)) item.material.dispose();
+    if (item.isInstancedMesh) item.dispose();
+  });
+}
+
+export function createView(container, insetFrame) {
+  const renderer = new T.WebGLRenderer({ antialias: true });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.07;
+  container.append(renderer.domElement);
+  const camera = new T.PerspectiveCamera(37, 1, 0.1, 240);
+  const receivingCamera = new T.PerspectiveCamera(53, 1, 0.1, 240);
+  const cameraHome = new T.Vector3(0, 4.35, 8.8);
+  const cameraCenter = new T.Vector3(0, 3.3, -38);
+  const lowMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  camera.position.copy(cameraHome);
+  camera.lookAt(0, 3.3, -38);
+  camera.updateMatrixWorld();
+  const resize = () => {
+    const { clientWidth: width, clientHeight: height } = container;
+    if (!width || !height) return;
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    renderer.setSize(width, height, false);
+  };
+  new ResizeObserver(resize).observe(container);
+  resize();
+
+  const displacement = makeDisplacementPass(renderer);
+  const insetDisplacement = makeDisplacementPass(renderer);
+  const insetViewport = new T.Vector4();
+  const chargeAudio = makeChargeAudio();
+  let environment, duelWorld, rival, shooterAvatar, rivalShadow, wall, bow, guide, arrow, effects, animation;
+  let ends = [];
+  let positions = [0, 0];
+  let currentPlayer = 0;
+  let observing = false;
+  let defeated = false;
+  const landed = [];
+  function clearArrows() {
+    for (const item of landed) {
+      item.removeFromParent();
+      item.traverse(part => {
+        if (Array.isArray(part.material)) part.material.forEach(material => material.dispose());
+        else part.material?.dispose();
+      });
+    }
+    landed.length = 0;
+  }
+  let previewShot = { yaw: 0, pitch: 0.112, element: 'normal', originX: 0 };
+  let currentTheme;
+  function setArena(theme) {
+    if (theme === currentTheme) return;
+    for (const end of ends) end.effects.dispose();
+    clearArrows();
+    disposeEnvironment(environment);
+    currentTheme = theme;
+    environment = makeEnvironment(theme);
+    duelWorld = new T.Group();
+    environment.scene.add(duelWorld);
+    wall = makeWall(duelWorld, theme);
+    rival = makeOpponent(duelWorld);
+    shooterAvatar = makeOpponent(duelWorld);
+    shooterAvatar.rival.rotation.y = Math.PI;
+    rivalShadow = contactShadow(duelWorld);
+    bow = makeFirstPersonBow(duelWorld);
+    arrow = makeArrow(duelWorld);
+    ends = [0, 1].map(() => {
+      const root = new T.Group();
+      duelWorld.add(root);
+      return { root, effects: makeEffects(root, wall) };
+    });
+    guide = new T.Group();
+    const dot = new T.SphereGeometry(0.047, 6, 4);
+    const glow = new T.MeshBasicMaterial({ color: 0xe0ffa8, transparent: true, opacity: 0.7 });
+    for (let i = 0; i < 14; i++) guide.add(new T.Mesh(dot, glow));
+    duelWorld.add(guide);
+    guide.visible = false;
+    animation = null;
+    setTurn(0, 0);
+  }
+
+  function positionArchers(shooterX = positions[currentPlayer], defenderX = -positions[1 - currentPlayer]) {
+    rival.rival.position.set(defenderX, 0, -DISTANCE);
+    shooterAvatar.rival.position.set(shooterX, 0, 6.95);
+    rivalShadow.position.x = defenderX - 0.30;
+  }
+
+  function setPositions(next) {
+    positions = [...next];
+    if (!environment || animation) return;
+    positionArchers();
+    camera.position.set(positions[currentPlayer], cameraHome.y, cameraHome.z);
+    camera.lookAt(cameraCenter);
+    camera.updateMatrixWorld();
+  }
+
+  function setTurn(index, player, observer = false, knockout = false) {
+    chargeAudio.stop();
+    currentPlayer = player;
+    observing = observer;
+    defeated = knockout;
+    const opponent = 1 - player;
+    environment.world.rotation.y = player * Math.PI;
+    environment.world.position.z = player ? -DISTANCE : 0;
+    environment.world.updateMatrixWorld(true);
+    environment.scene.background.set(themes[currentTheme].sky);
+    environment.scene.fog.color.set(themes[currentTheme].fog);
+    if (player === 1) {
+      environment.scene.background.lerp(new T.Color(0xe9c29b), 0.24);
+      environment.scene.fog.color.lerp(new T.Color(0xb1a3a7), 0.29);
+    }
+    environment.sunlight.shadow.needsUpdate = true;
+    positionArchers();
+    rival.sash.material.color.set(opponent ? 0xf1a678 : 0xb8dd72);
+    shooterAvatar.sash.material.color.set(player ? 0xf1a678 : 0xb8dd72);
+    rival.stuckArrows.forEach((group, index) => { group.visible = index === opponent; });
+    rivalShadow.position.set(rival.rival.position.x - 0.30, groundAt(rival.rival.position.x, rival.rival.position.z) + 0.037, rival.rival.position.z + 0.28);
+    if (environment.wind) environment.wind.value = crosswind(currentTheme, index);
+    arrow.root.visible = true;
+    ends.forEach((end, side) => { end.root.visible = side === opponent; });
+    effects = ends[opponent].effects;
+    effects.resetFrame();
+    if (index === 0) for (const end of ends) end.effects.resetMarks();
+    if (index === 0) clearArrows();
+    camera.position.set(positions[currentPlayer], cameraHome.y, cameraHome.z);
+    camera.lookAt(cameraCenter);
+    camera.updateMatrixWorld();
+    animation = null;
+  }
+
+  function aimFromPointer(clientX, clientY) {
+    const rect = container.getBoundingClientRect();
+    const pointer = new T.Vector2((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
+    const aimRay = new T.Raycaster();
+    aimRay.setFromCamera(pointer, camera);
+    const point = aimRay.ray.intersectPlane(new T.Plane(new T.Vector3(0, 0, 1), DISTANCE), new T.Vector3());
+    if (!point) return null;
+    const x = point.x - positions[currentPlayer];
+    return { yaw: T.MathUtils.clamp(Math.atan2(x, DISTANCE), -0.45, 0.45), pitch: T.MathUtils.clamp(Math.atan2(point.y - LAUNCH_HEIGHT, Math.hypot(DISTANCE, x)), -0.16, 0.75) };
+  }
+
+  function preview(shot, index, active) {
+    guide.visible = active;
+    previewShot = shot;
+    if (!animation) arrow.select(shot.element);
+    if (!active) return null;
+    const flight = trajectory(shot, currentTheme, index);
+    const limit = Math.min(flight.duration, 0.74);
+    guide.children.forEach((dot, i) => {
+      const [x, y, z] = flight.at((i + 3) * limit / 17);
+      dot.position.set(x, y, -z);
+    });
+    const x = Math.tan(shot.yaw) * DISTANCE;
+    const y = LAUNCH_HEIGHT + Math.tan(shot.pitch) * Math.hypot(DISTANCE, x);
+    const projected = new T.Vector3(x + shot.originX, y, -DISTANCE).project(camera);
+    return [(projected.x + 1) * 50, (1 - projected.y) * 50];
+  }
+
+  function opponentMarker() {
+    const position = rival.rival.position.clone().add(new T.Vector3(0, 4.92, 0));
+    position.project(camera);
+    return [(position.x + 1) * 50, (1 - position.y) * 50];
+  }
+
+  const heading = new T.Vector3();
+  const nock = new T.Vector3();
+  const arrowTip = new T.Vector3();
+  const nextTip = new T.Vector3();
+  const impactPoint = new T.Vector3();
+  const contactDirection = new T.Vector3();
+  const localPoint = new T.Vector3();
+  const stuck = new T.Vector3();
+  const soundOffset = new T.Vector3();
+  const soundRight = new T.Vector3();
+  const receiveFocus = new T.Vector3();
+  const receiveAnchor = new T.Vector3();
+  const receiveImpact = new T.Vector3();
+  const terrainRay = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0), 0, 20);
+
+  function groundAt(x, z) {
+    terrainRay.ray.origin.set(x, 10, z);
+    return terrainRay.intersectObject(environment.terrain, true)[0]?.point.y ?? (environment.gorge ? -5.48 : 0);
+  }
+
+  function perspectiveSound(point, view) {
+    soundOffset.subVectors(point, view.position);
+    const distance = soundOffset.length();
+    soundRight.setFromMatrixColumn(view.matrixWorld, 0);
+    return { distance, pan: T.MathUtils.clamp(soundOffset.dot(soundRight) / Math.max(4, distance), -0.90, 0.90) };
+  }
+
+  function poseBow(shot, tension, recoil, hand, lift) {
+    const aspect = T.MathUtils.clamp(camera.aspect, 0.72, 1.7);
+    const revealFrost = shot.element === 'ice' ? lift * 0.075 : 0;
+    bow.root.position.set((shot.originX ?? positions[currentPlayer]) + 0.34 * aspect + shot.yaw * 0.43 - lift * 0.12 - revealFrost, 3.93 + (shot.pitch - 0.125) * 0.34 + lift * 0.057, 6.62);
+    bow.root.rotation.set(-0.10 - shot.pitch * 0.62 + lift * 0.095, -shot.yaw * 0.62, -0.43 - lift * 0.074);
+    bow.root.scale.setScalar(0.91);
+    bow.pose(tension, recoil, hand);
+    heading.set(shot.yaw * 0.76 - 0.16, shot.pitch * 0.76 + 0.16, -1).normalize();
+  }
+
+  function shoot(shot, viewMode, delay, onImpact, onRelease) {
+    guide.visible = false;
+    arrow.select(shot.element);
+    const tension = 0.69 + (shot.power - 25) / 75 * 0.31;
+    poseBow(shot, tension, 0, 1, 1);
+    arrow.nock(bow.nock(nock), heading);
+    const launchTip = arrow.root.position.clone();
+    const launchDirection = heading.clone();
+    const flight = trajectory(shot, currentTheme, shot.index);
+    const origin = flight.at(0);
+    const initialVelocity = flight.velocityAt(0);
+    const velocity = new T.Vector3(initialVelocity[0], initialVelocity[1], -initialVelocity[2]);
+    const offset = launchTip.clone().sub(new T.Vector3(origin[0], origin[1], -origin[2]));
+    const span = 0.39;
+    const correction = launchDirection.clone().multiplyScalar(velocity.length()).sub(velocity);
+    const visualFlight = {
+      at(time) {
+        const [x, y, z] = flight.at(time);
+        const u = Math.min(1, time / span);
+        const positionWeight = (1 + 2 * u) * (1 - u) ** 2;
+        const velocityWeight = time * (1 - u) ** 2;
+        return [
+          x + offset.x * positionWeight + correction.x * velocityWeight,
+          y + offset.y * positionWeight + correction.y * velocityWeight,
+          z - offset.z * positionWeight - correction.z * velocityWeight
+        ];
+      }
+    };
+    const [x, y, z] = visualFlight.at(flight.duration);
+    const landing = new T.Vector3(x, y, -z);
+    animation = { shot, viewMode, onImpact, onRelease, flight, visualFlight, launchTip, launchDirection, contactTime: flight.duration,
+      landing, surface: 'air', groundHeight: 0, tension, started: performance.now() + delay, resolved: false, released: false, impacted: false };
+    receiveImpact.copy(landing).y += 0.8;
+    receiveAnchor.set(landing.x + 6.9, Math.max(3.75, landing.y + 2.05), landing.z + 2.4);
+    chargeAudio.play(shot.element, DRAW_SECONDS + delay / 1000);
+  }
+
+  function resolve(shot) {
+    if (animation?.shot.index !== shot.index) return;
+    const { flight, visualFlight } = animation;
+    const [, endY] = flight.at(flight.duration);
+    const wallTime = flight.timeAtDistance(-wall.front.z);
+    const [wallX, wallY] = flight.at(wallTime);
+    const hitsWall = flight.reachesTarget && Math.abs(wallX) <= wall.width * 0.5 && wallY >= 0 && wallY <= wall.height;
+    let surface = 'air';
+    let contactTime = flight.duration + 0.21;
+    let groundHeight = 0;
+    if (shot.depth !== null) {
+      surface = 'archer';
+      contactTime = flight.timeAtDistance(shot.depth);
+    } else if (hitsWall) {
+      surface = 'wall';
+      contactTime = wallTime;
+    } else if (shot.zone === 'splash') {
+      surface = 'near';
+      contactTime = flight.duration;
+    } else if (!flight.reachesTarget || endY < 0.55) {
+      surface = 'ground';
+      contactTime = Math.min(flight.floorTime, flight.duration + 0.16);
+      const [groundX, , groundZ] = flight.at(contactTime);
+      groundHeight = groundAt(groundX, -groundZ);
+    }
+    const [contactX, contactY, contactZ] = visualFlight.at(contactTime);
+    const landing = new T.Vector3(contactX, surface === 'ground' ? groundHeight : contactY, -contactZ);
+    const side = contactX > 0.45 ? -1 : 1;
+    const height = shot.element === 'thunder' ? 2.55 : shot.element === 'storm' ? 1.86 : 0.72;
+    receiveImpact.copy(landing).y += height;
+    const lateral = shot.element === 'thunder' || shot.element === 'storm' ? 8.4 : 6.9;
+    receiveAnchor.set(landing.x + lateral * side, Math.max(3.75, landing.y + 2.05), landing.z + 2.4);
+    Object.assign(animation, { shot, contactTime, landing, surface, groundHeight, resolved: true });
+  }
+
+  function receiveView(animation, time, aspect) {
+    const progress = Math.min(1, time / animation.contactTime);
+    const [x, y, z] = animation.visualFlight.at(Math.min(animation.contactTime, time + 0.037));
+    receiveFocus.set(x, y, -z);
+    const settle = T.MathUtils.smoothstep(progress, 0.74, 1);
+    receiveFocus.lerp(receiveImpact, settle);
+    const defender = -positions[1 - currentPlayer];
+    const approach = T.MathUtils.smoothstep(progress, 0.51, 1);
+    receivingCamera.position.set(defender + 1.8, 5.4, -DISTANCE + 0.55).lerp(receiveAnchor, approach);
+    receivingCamera.fov = 56 - T.MathUtils.smoothstep(progress, 0.22, 0.94) * 9;
+    receivingCamera.aspect = aspect;
+    receivingCamera.lookAt(receiveFocus);
+    receivingCamera.updateProjectionMatrix();
+    receivingCamera.updateMatrixWorld();
+    return receivingCamera;
+  }
+
+  function observerView() {
+    receivingCamera.position.set(-positions[1 - currentPlayer] + 1.95, 5.55, -DISTANCE + 0.52);
+    receivingCamera.aspect = camera.aspect;
+    receivingCamera.fov = 49;
+    receivingCamera.lookAt(positions[currentPlayer], 3.2, 3);
+    receivingCamera.updateProjectionMatrix();
+    receivingCamera.updateMatrixWorld();
+    return receivingCamera;
+  }
+
+  renderer.setAnimationLoop(now => {
+    if (!environment) return;
+    environment.gorge?.update(now);
+    if (environment.clock && !lowMotion.matches) environment.clock.value = now / 1000;
+    effects.resetFrame();
+    effects.updateMarks(now);
+    arrow.animate(now);
+    rival.armor.rotation.z = defeated ? -1.20 : Math.sin(now / 460) * 0.016;
+    rival.armor.position.y = defeated ? -0.07 : Math.sin(now / 370) * 0.025;
+    camera.position.set(positions[currentPlayer], cameraHome.y, cameraHome.z);
+    const activeShot = animation;
+    let shotTime = 0;
+    let flightSpeed = 0;
+    let contactSound;
+    positionArchers();
+    if (!animation) {
+      poseBow(previewShot, 0, 0, 0, 0);
+      if (!lowMotion.matches) {
+        const breathing = Math.sin(now * 0.0019);
+        bow.root.position.y += breathing * 0.017;
+        bow.root.rotation.z += breathing * 0.012;
+      }
+      if (arrow.root.visible) arrow.nock(bow.nock(nock), heading);
+    } else {
+      const { visualFlight, launchTip, launchDirection, contactTime, surface, groundHeight, onImpact, onRelease, tension, shot, started } = animation;
+      let t = (now - started) / 1000 - DRAW_SECONDS;
+      const waitAt = animation.flight.duration - 0.068;
+      if (!animation.resolved && t > waitAt) {
+        animation.started += (t - waitAt) * 1000;
+        t = waitAt;
+      }
+      shotTime = t;
+      const amplification = lowMotion.matches ? 0.34 : 1;
+      if (t < 0) {
+        camera.position.x = shot.originX;
+        const draw = T.MathUtils.clamp(1 + t / DRAW_SECONDS, 0, 1);
+        const pull = T.MathUtils.smoothstep(draw, 0.08, 0.84);
+        const settle = Math.sin(draw * Math.PI) * 0.008;
+        poseBow(shot, pull * tension, settle, T.MathUtils.smoothstep(draw, 0, 0.18), pull);
+        arrow.root.visible = true;
+        arrow.nock(bow.nock(nock), heading);
+        if (shot.element !== 'normal') effects.charge(shot.element, draw, arrow.root.position, heading, amplification);
+        if (shot.element === 'storm' && !lowMotion.matches) {
+          const buffeting = draw * draw * 0.039;
+          camera.position.x += Math.sin(t * 19) * buffeting;
+          camera.position.y += Math.sin(t * 27) * buffeting * 0.54;
+        }
+      } else if (t < contactTime) {
+        if (!animation.released) {
+          animation.released = true;
+          onRelease();
+        }
+        const snap = 1 - T.MathUtils.smoothstep(t, 0, 0.064);
+        const afterSnap = Math.max(0, t - 0.064);
+        const vibration = -Math.sin(afterSnap * 75) * Math.exp(-afterSnap * 18);
+        const recovery = lowMotion.matches ? 0 : vibration;
+        poseBow(shot, snap * tension + 0.14 * recovery, 0.091 * recovery, 1 - T.MathUtils.smoothstep(t, 0, 0.14), Math.exp(-t * 9));
+        const [x, y, z] = visualFlight.at(t);
+        const [nx, ny, nz] = visualFlight.at(t + 0.006);
+        const easeGround = surface === 'ground' ? T.MathUtils.smoothstep(t, contactTime - 0.11, contactTime) : 0;
+        arrowTip.set(x, T.MathUtils.lerp(y, groundHeight, easeGround), -z);
+        nextTip.set(nx - x, ny - y, z - nz);
+        flightSpeed = nextTip.length() / 0.006;
+        const flutter = lowMotion.matches ? 0 : Math.exp(-t * 9) * 0.085;
+        arrow.root.visible = true;
+        arrow.place(arrowTip, nextTip, t * (8.5 + shot.power * 0.035), Math.sin(t * 93) * flutter, Math.sin(t * 68) * flutter * 0.51);
+        if (shot.element !== 'normal') effects.trail(shot.element, visualFlight, t, contactTime, surface);
+        effects.launchWeather(shot.element, t, launchTip, launchDirection, amplification, true);
+      } else {
+        arrow.root.visible = false;
+        poseBow(shot, 0, 0, 0, 0);
+        const [x, y, z] = visualFlight.at(contactTime);
+        const [nx, ny, nz] = visualFlight.at(contactTime + 0.01);
+        const life = t - contactTime;
+        impactPoint.copy(animation.landing);
+        if (shot.depth !== null) {
+          const steady = 1 - T.MathUtils.smoothstep(life, 0.04, 0.27);
+          positionArchers(positions[currentPlayer], T.MathUtils.lerp(-positions[shot.opponent], shot.defenderX, steady));
+        }
+        contactDirection.set(nx - x, ny - y, z - nz).normalize();
+        if (!animation.impacted) {
+          animation.impacted = true;
+          if (surface !== 'air') {
+            const stormFloor = shot.element === 'storm' && surface !== 'ground' ? groundAt(impactPoint.x, impactPoint.z + 0.72) : groundHeight;
+            if (shot.element !== 'normal') effects.impact(shot.element, impactPoint, surface, contactDirection, now, shot.index, stormFloor);
+            contactSound = { surface, element: shot.element };
+            if (surface !== 'near') {
+              const lodged = arrow.root.clone();
+              lodged.visible = true;
+              for (const variant of [...lodged.children]) {
+                if (!variant.visible) variant.removeFromParent();
+              }
+              lodged.traverse(part => {
+                if (Array.isArray(part.material)) part.material = part.material.map(material => material.clone());
+                else if (part.material) part.material = part.material.clone();
+              });
+              const parent = surface === 'archer' ? rival.stuckArrows[shot.opponent] : ends[shot.opponent].root;
+              parent.add(lodged);
+              animation.lodged = lodged;
+              landed.push(lodged);
+            }
+          }
+          onImpact();
+        }
+        if (animation.lodged) {
+          const lodged = animation.lodged;
+          const settling = 1 - Math.exp(-life * 11);
+          const pulse = lowMotion.matches ? 0 : Math.sin(life * 75) * Math.exp(-life * 11);
+          stuck.copy(impactPoint).addScaledVector(contactDirection, 0.13 * settling);
+          if (surface === 'ground') stuck.y = groundHeight + 0.025;
+          lodged.position.copy(lodged.parent.worldToLocal(localPoint.copy(stuck)));
+          const kick = surface === 'wall' ? 0.22 : 0.12;
+          lodged.quaternion.setFromUnitVectors(T.Object3D.DEFAULT_UP, contactDirection);
+          lodged.rotateX(pulse * kick);
+          lodged.rotateZ(pulse * kick * 0.42);
+          lodged.rotateY(contactTime * (8.5 + shot.power * 0.035));
+        }
+        if (surface !== 'air' && shot.element !== 'normal') effects.burst(life, lowMotion.matches ? 0.34 : 1);
+        if (shot.knockout) {
+          const collapse = T.MathUtils.smoothstep(life, 0.08, 0.84);
+          rival.armor.rotation.z = -1.20 * collapse;
+          rival.armor.position.y = -0.07 * collapse;
+        } else if (shot.damage) {
+          const flinch = Math.sin(Math.min(1, life * 3.6) * Math.PI) * 0.23;
+          rival.armor.rotation.z += flinch;
+          rival.armor.position.y -= flinch * 0.72;
+        }
+        if (!lowMotion.matches && surface !== 'air') {
+          const shake = Math.sin(Math.min(1, life * 23) * Math.PI / 2) * Math.exp(-life * 9) * (surface === 'archer' ? 0.21 : 0.135);
+          camera.position.x += Math.sin(life * 76) * shake;
+          camera.position.y += Math.cos(life * 63) * shake * 0.65;
+        }
+      }
+    }
+    const direct = activeShot?.resolved && activeShot.shot.depth !== null;
+    const freeze = direct && shotTime >= activeShot.contactTime ? 1 - T.MathUtils.smoothstep(shotTime - activeShot.contactTime, 0.04, 0.27) : 0;
+    const defender = T.MathUtils.lerp(-positions[1 - currentPlayer], direct ? activeShot.shot.defenderX : 0, freeze);
+    positionArchers(shotTime < 0 && activeShot ? activeShot.shot.originX : positions[currentPlayer], defender);
+    camera.lookAt(cameraCenter);
+    camera.updateMatrixWorld();
+    const incoming = Boolean(activeShot?.released && shotTime >= 0);
+    const receiverMain = observing || incoming && activeShot.viewMode === 'receiver';
+    const primary = receiverMain ? incoming ? receiveView(activeShot, shotTime, camera.aspect) : observerView() : camera;
+    if (flightSpeed) chargeAudio.fly(perspectiveSound(arrowTip, primary), flightSpeed);
+    else chargeAudio.fly();
+    if (contactSound) {
+      const listener = perspectiveSound(impactPoint, primary);
+      chargeAudio.contact(contactSound.surface, listener);
+      if (contactSound.element !== 'ice' && contactSound.element !== 'normal') chargeAudio.strike(contactSound.element, listener);
+    }
+    bow.root.visible = !receiverMain;
+    shooterAvatar.rival.visible = receiverMain;
+    effects.faceCamera(primary);
+    displacement.render(environment.scene, primary, effects.distort);
+
+    if (incoming && activeShot.viewMode === 'shared' && !insetFrame.hidden) {
+      const width = insetFrame.clientWidth;
+      const height = insetFrame.clientHeight;
+      if (width && height) {
+        const left = insetFrame.offsetLeft + insetFrame.clientLeft;
+        const bottom = container.clientHeight - insetFrame.offsetTop - insetFrame.clientTop - height;
+        insetViewport.set(left, bottom, width, height);
+        const secondary = receiveView(activeShot, shotTime, width / height);
+        bow.root.visible = false;
+        shooterAvatar.rival.visible = true;
+        effects.faceCamera(secondary);
+        insetDisplacement.render(environment.scene, secondary, effects.distort, insetViewport);
+      }
+    }
+    bow.root.visible = true;
+  });
+
+  function thumbnail(theme, canvas) {
+    const miniature = makeEnvironment(theme);
+    const miniatureCamera = new T.PerspectiveCamera(37, 4, 0.1, 240);
+    miniatureCamera.position.set(1, 5, 10);
+    miniatureCamera.lookAt(theme === 'forest' ? -8 : 0, 8, -72);
+    canvas.width = 320;
+    canvas.height = 80;
+    const oldSize = renderer.getSize(new T.Vector2());
+    const ratio = renderer.getPixelRatio();
+    renderer.setPixelRatio(1);
+    renderer.setSize(320, 80, false);
+    renderer.render(miniature.scene, miniatureCamera);
+    canvas.getContext('2d').drawImage(renderer.domElement, 0, 0);
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(oldSize.x, oldSize.y, false);
+    disposeEnvironment(miniature);
+  }
+  return { setArena, setTurn, setPositions, aimFromPointer, preview, opponentMarker, shoot, resolve, thumbnail, enableSound: chargeAudio.enable };
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101512">
+  <title>Arrowbound — Archery Duel</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3 37 20 20 37 3 20Z M12 28 28 12 M21 12h7v7 M11 20q10 1 9 9"/></svg><div><strong>ARROWBOUND</strong><small>ARCHERY DUEL</small></div></div>
+    <div class="top-right"><span class="pill"><i></i><span id="mode">Arena lobby</span></span><button id="help" class="icon" aria-label="How to play">?</button></div>
+  </header>
+  <main>
+    <section class="arena-column" aria-label="Duel">
+      <div class="viewport" id="viewport" tabindex="0" aria-label="Archery range. Use arrow keys to aim and Space to shoot.">
+        <div id="world" aria-label="3D archery arena"></div>
+        <div class="vignette"></div>
+        <div class="arena-title"><span class="eyebrow" id="zone">THE EMERALD WILDS</span><h1 id="arena-name">Dense Forest</h1></div>
+        <div class="wind" title="Crosswind"><span>≋</span> <b id="wind"></b></div>
+        <div class="shot-identity" id="shot-identity" role="status" hidden><span id="shot-element-icon" aria-hidden="true"></span><div><strong id="shot-element-name"></strong><small id="shot-source"></small></div></div>
+        <div class="incoming-view" id="incoming-view" aria-label="Receiving player view" hidden><span id="incoming-title"></span></div>
+        <div class="shot-callout" id="shot-callout" aria-live="polite" hidden></div>
+        <div id="reticle" hidden aria-hidden="true"><i></i></div>
+        <span id="opponent-label" class="opponent-label" hidden></span>
+        <div id="render-error" class="render-error" hidden>3D rendering requires a WebGL-capable browser.</div>
+        <div class="stage-footer"><span class="pill"><i></i><span id="stage-status">Ready to duel</span></span><span class="stage-tip" id="stage-tip">Two players · Six arrows each</span></div>
+      </div>
+      <section class="loadout" aria-label="Arrow controls">
+        <div id="unlock-notice" class="unlock-notice" role="status" hidden><span aria-hidden="true">✧</span><div><strong id="unlock-names"></strong><small id="unlock-player"></small></div></div>
+        <div class="loadout-head"><div><span class="eyebrow">LOADOUT</span><h2>Arrows</h2></div><div class="loadout-counts"><span id="normal-streak" class="tag">Normal streak: 0</span><span id="power-remaining" class="tag">2 power arrows left</span></div><span id="ability"></span></div>
+        <div id="elements" class="elements"></div>
+        <div class="shot-controls">
+          <label for="power">Draw power <output id="power-value">76%</output></label><input id="power" type="range" min="25" max="100" value="76">
+          <button id="shoot" class="primary" disabled>Release arrow <span>↗</span></button>
+        </div>
+        <div class="movement" id="movement" aria-label="Sideways movement" hidden>
+          <div><span id="movement-label">Move · A / D</span><button data-strafe="0,-1" aria-label="Player 1 or your left">←</button><button data-strafe="0,1" aria-label="Player 1 or your right">→</button></div>
+          <div id="local-movement" hidden><span>Player 2 · J / L</span><button data-strafe="1,-1" aria-label="Player 2 left">←</button><button data-strafe="1,1" aria-label="Player 2 right">→</button></div>
+        </div>
+      </section>
+    </section>
+    <aside>
+      <section class="panel">
+        <div class="section-title"><div><span class="eyebrow">MATCH</span><h2>Archer health</h2></div><span id="round" class="tag">ROUND 1 / 6</span></div>
+        <div id="players"></div>
+      </section>
+      <section class="panel arena-menu">
+        <div class="section-title"><div><span class="eyebrow">BATTLEGROUNDS</span><h2>Choose arena</h2></div></div>
+        <div id="arenas"></div>
+      </section>
+      <section class="panel match-menu">
+        <div id="lobby-actions"><button id="local" class="primary">Start local duel <span>↗</span></button><button id="online" class="secondary">Play online <span>◎</span></button></div>
+        <button id="exit" class="secondary" hidden>Leave duel <span>↗</span></button>
+      </section>
+    </aside>
+  </main>
+  <dialog id="dialog"><div id="dialog-content"></div></dialog>
+  <script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
