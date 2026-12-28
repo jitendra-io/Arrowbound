@@ -1,4 +1,4 @@
-import { arenas, arrows, LIMIT, MAX_HEALTH, POWER_LIMIT, IMPACT_SECONDS, PRESENTATION_DELAY_MS, newMatch, arrowAvailable, startShot, resolveShot, flightResolveMs, strafe, crosswind } from './rules.js';
+import { arenas, arrows, LIMIT, MAX_HEALTH, NAME_LIMIT, POWER_LIMIT, IMPACT_SECONDS, PRESENTATION_DELAY_MS, newMatch, arrowAvailable, startShot, resolveShot, flightResolveMs, strafe, crosswind, displayName } from './rules.js';
 import { createView } from './scene.js';
 
 const byId = id => document.getElementById(id);
@@ -14,6 +14,8 @@ const unlockNotice = byId('unlock-notice');
 let state = newMatch('forest');
 let mode = 'lobby';
 let player = 0;
+let names = [];
+let onlineName = '';
 let socket;
 let busy = false;
 let activeShot = null;
@@ -29,6 +31,9 @@ let unlockTimer;
 let positions = [0, 0];
 const directions = [0, 0];
 const heldMoves = new Map();
+const nameEscapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escapeName = name => name.replace(/[&<>"']/g, character => nameEscapes[character]);
+const playerName = index => (mode === 'online' && names[index]) || 'Player ' + (index + 1);
 let element = 'normal';
 const selectedElements = ['normal', 'normal'];
 let aim = { yaw: 0, pitch: 0.112 };
@@ -151,6 +156,12 @@ function beginMove(id, slot, direction) {
 }
 
 const movementKeys = { KeyA: [0, -1], KeyD: [0, 1], KeyJ: [1, -1], KeyL: [1, 1] };
+function defendingSlot() {
+  if (state.finished || pending?.finished) return null;
+  if (mode === 'online' && state.turn !== player) return 0;
+  if (mode === 'local' && activeShot) return activeShot.opponent;
+  return null;
+}
 window.addEventListener('blur', releaseMoveKeys);
 document.addEventListener('keyup', event => {
   if (heldMoves.delete(event.code)) updateMovement();
@@ -160,7 +171,8 @@ for (const button of document.querySelectorAll('[data-strafe]')) {
   button.addEventListener('pointerdown', event => {
     event.preventDefault();
     button.setPointerCapture(event.pointerId);
-    beginMove(event.pointerId, slot, direction);
+    const mover = Object.hasOwn(button.dataset, 'defender') ? defendingSlot() : slot;
+    if (mover !== null) beginMove(event.pointerId, mover, direction);
   });
   for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     button.addEventListener(eventName, event => {
@@ -196,7 +208,7 @@ function updateAim() {
     const [x, y] = view.opponentMarker();
     opponentLabel.style.left = x + '%';
     opponentLabel.style.top = y + '%';
-    opponentLabel.textContent = 'Player ' + (2 - state.turn);
+    opponentLabel.textContent = playerName(1 - state.turn);
   }
 }
 
@@ -206,6 +218,7 @@ function render() {
   const incoming = mode === 'online' && shot && shot.player !== player;
   const shared = mode === 'local' && shot;
   shotIdentity.hidden = !shot;
+  byId('dodge-controls').hidden = !shot || defendingSlot() === null || impactLanded;
   incomingFrame.hidden = !(view && shared && !drawing);
   viewport.dataset.view = incoming && !drawing ? 'receiving' : 'shooter';
   if (shot) {
@@ -213,7 +226,7 @@ function render() {
     viewport.style.setProperty('--shot-color', arrow.color);
     byId('shot-element-icon').textContent = arrow.mark;
     byId('shot-element-name').textContent = arrow.name + ' arrow';
-    byId('shot-source').textContent = incoming ? 'Incoming from Player ' + (shot.player + 1) : shared ? 'Player ' + (shot.player + 1) + ' → Player ' + (2 - shot.player) : 'Your shot';
+    byId('shot-source').textContent = incoming ? 'Incoming from ' + playerName(shot.player) : shared ? playerName(shot.player) + ' → ' + playerName(shot.opponent) : 'Your shot';
     byId('incoming-title').textContent = 'Player ' + (2 - shot.player) + ' · Incoming';
   }
   byId('mode').textContent = { lobby: 'Arena lobby', local: 'Local duel', online: 'Online duel' }[mode];
@@ -244,7 +257,7 @@ function render() {
   }
   byId('players').innerHTML = visibleState.health.map((hp, index) => {
     const active = mode !== 'lobby' && !state.finished && state.turn === index;
-    const name = 'Player ' + (index + 1) + (mode === 'online' && player === index ? ' · You' : '');
+    const name = escapeName(playerName(index)) + (mode === 'online' && player === index ? ' · You' : '');
     const ammo = Array.from({ length: LIMIT }, (_, arrow) => '<i class="' + (arrow >= visibleState.remaining[index] ? 'used' : '') + '"></i>').join('');
     return '<div class="player ' + (active ? 'active' : '') + '" style="--accent:' + (index ? '#f2b68f' : '#c5f18b') + '"><div class="player-icon">P' + (index + 1) + '</div><div><b>' + name + '</b><progress class="health-bar" max="' + MAX_HEALTH + '" value="' + hp + '" aria-label="Player ' + (index + 1) + ' health"></progress><div class="ammo" role="img" aria-label="' + visibleState.remaining[index] + ' arrows remaining">' + ammo + '</div></div><span class="health-value">' + hp + '<small>HP</small></span></div>';
   }).join('');
@@ -256,11 +269,11 @@ function render() {
   let status = 'Ready to duel';
   let tip = 'Two players · Six arrows each';
   if (mode !== 'lobby') {
-    if (state.finished) status = state.winner === null ? 'Draw' : 'Player ' + (state.winner + 1) + ' wins';
+    if (state.finished) status = state.winner === null ? 'Draw' : playerName(state.winner) + ' wins';
     else if (busy) status = drawing ? (incoming ? 'Opponent drawing bow' : 'Drawing bow') : incoming ? 'Incoming arrow' : 'Arrow released';
     else if (mode === 'online') status = canShoot() ? 'Your turn' : 'Opponent’s turn';
     else status = 'Player ' + (state.turn + 1) + ' to shoot';
-    tip = canShoot() ? 'Aim at the opposing archer · Space to shoot' : state.finished ? 'Duel complete' : incoming ? 'Move with A / D to dodge' : shared ? 'Dodge with A / D or J / L' : 'Watch the shot';
+    tip = canShoot() ? 'Aim at the opposing archer · Space to shoot' : state.finished ? 'Duel complete' : incoming || shared ? 'Hold ← or → to dodge' : 'Watch the shot';
   }
   byId('stage-status').textContent = status;
   byId('stage-tip').textContent = tip;
@@ -411,8 +424,8 @@ function showDialog(html) {
 }
 
 function showResults() {
-  const title = state.winner === null ? 'It’s a draw' : 'Player ' + (state.winner + 1) + ' wins' + (state.last.knockout ? ' by knockout' : '');
-  showDialog('<span class="eyebrow">DUEL COMPLETE</span><h2>' + title + '</h2><p>Player 1 · ' + state.health[0] + ' HP<br>Player 2 · ' + state.health[1] + ' HP</p>' +
+  const title = state.winner === null ? 'It’s a draw' : escapeName(playerName(state.winner)) + ' wins' + (state.last.knockout ? ' by knockout' : '');
+  showDialog('<span class="eyebrow">DUEL COMPLETE</span><h2>' + title + '</h2><p>' + escapeName(playerName(0)) + ' · ' + state.health[0] + ' HP<br>' + escapeName(playerName(1)) + ' · ' + state.health[1] + ' HP</p>' +
     (mode === 'local' ? '<button class="primary" id="rematch">Play again <span>↗</span></button>' : '') +
     '<button class="secondary" id="return-lobby">Back to arenas</button>');
   byId('rematch')?.addEventListener('click', startLocal);
@@ -420,13 +433,23 @@ function showResults() {
 }
 
 function onlineMenu(message = '') {
-  showDialog('<span class="eyebrow">PRIVATE MATCH</span><h2>Play online</h2><p>Create a room or enter a friend’s five-character room code.</p><button id="host" class="primary">Create room <span>↗</span></button><form id="join" class="join-row"><input id="room-input" aria-label="Room code" maxlength="5" minlength="5" pattern="[A-Za-z2-9]{5}" required placeholder="Room code"><button class="secondary">Join</button></form><p id="room-message" role="status"></p><button id="cancel-online" class="secondary">Cancel</button>');
+  showDialog('<span class="eyebrow">PRIVATE MATCH</span><h2>Play online</h2><p>Enter your name, then create a room or join with a friend’s code.</p><label class="name-field">Display name<input id="player-name" maxlength="' + NAME_LIMIT + '" autocomplete="nickname" required></label><button id="host" class="primary">Create room <span>↗</span></button><form id="join" class="join-row"><input id="room-input" aria-label="Room code" maxlength="5" minlength="5" pattern="[A-Za-z2-9]{5}" required placeholder="Room code"><button class="secondary">Join</button></form><p id="room-message" role="status"></p><button id="cancel-online" class="secondary">Cancel</button>');
+  const nameInput = byId('player-name');
+  nameInput.value = onlineName;
+  nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
+  function enter(request) {
+    const name = displayName(nameInput.value);
+    nameInput.setCustomValidity(name ? '' : 'Enter a display name.');
+    if (!nameInput.reportValidity()) return;
+    onlineName = name;
+    connect({ ...request, name });
+  }
   byId('room-message').textContent = message;
   byId('room-message').hidden = !message;
-  byId('host').addEventListener('click', () => connect({ type: 'create', arena: state.arena }));
+  byId('host').addEventListener('click', () => enter({ type: 'create', arena: state.arena }));
   byId('join').addEventListener('submit', event => {
     event.preventDefault();
-    connect({ type: 'join', code: byId('room-input').value.trim().toUpperCase() });
+    enter({ type: 'join', code: byId('room-input').value.trim().toUpperCase() });
   });
   byId('cancel-online').addEventListener('click', () => dialog.close());
 }
@@ -448,6 +471,7 @@ function connect(request) {
       byId('cancel-room').addEventListener('click', () => dialog.close());
     } else if (result.type === 'start') {
       player = result.player;
+      names = result.names;
       mode = 'online';
       state = result.state;
       selectedElements.fill('normal');
@@ -508,6 +532,13 @@ viewport.addEventListener('pointermove', event => {
 });
 
 document.addEventListener('keydown', event => {
+  const sideways = event.code === 'ArrowLeft' || event.code === 'ArrowRight';
+  const defender = sideways ? defendingSlot() : null;
+  if (defender !== null && !dialog.open) {
+    event.preventDefault();
+    beginMove(event.code, defender, event.code === 'ArrowLeft' ? -1 : 1);
+    return;
+  }
   const move = Object.hasOwn(movementKeys, event.code) && movementKeys[event.code];
   if (move && mode !== 'lobby' && !dialog.open && (!(event.target instanceof HTMLInputElement) || event.target.type === 'range')) {
     event.preventDefault();

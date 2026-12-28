@@ -2,7 +2,7 @@ import * as T from './three.module.js';
 import { archerBody, DISTANCE, LAUNCH_HEIGHT, trajectory, crosswind, DRAW_SECONDS } from './rules.js';
 import { makeChargeAudio, makeDisplacementPass, makeEffects } from './effects.js';
 import { makeArrow, makeFirstPersonBow } from './archery.js';
-import { makeGorge } from './gorge.js';
+import { makeGorge, makeWoodland } from './gorge.js';
 
 const themes = {
   forest: { sky: 0x9aa886, fog: 0x7d987d, ground: 0x526348, path: 0x8a805c, rock: 0x59665a, leaves: [0x263f2c, 0x395639, 0x516741, 0x64794c], sun: 0xffdf9e },
@@ -22,10 +22,16 @@ const material = color => {
   if (!materials.has(color)) materials.set(color, new T.MeshStandardMaterial({ color, roughness: 0.86, flatShading: true }));
   return materials.get(color);
 };
-const rockGeo = new T.IcosahedronGeometry(1, 0);
+const rockGeo = new T.IcosahedronGeometry(1, 2);
+const rockVertices = rockGeo.attributes.position;
+for (let i = 0; i < rockVertices.count; i++) {
+  const x = rockVertices.getX(i), y = rockVertices.getY(i), z = rockVertices.getZ(i);
+  const ridges = 0.90 + 0.12 * Math.sin(x * 8 + z * 4) * Math.cos(y * 9) + 0.09 * Math.cos(z * 11 - y * 4);
+  rockVertices.setXYZ(i, x * ridges, Math.max(-0.53, y * ridges), z * ridges);
+}
+rockGeo.computeVertexNormals();
 const crownGeo = new T.IcosahedronGeometry(1, 1);
 const trunkGeo = new T.CylinderGeometry(0.58, 1, 1, 7);
-const coneGeo = new T.ConeGeometry(1, 1, 7);
 const blockGeo = new T.BoxGeometry(1, 1, 1);
 function mesh(parent, geometry, color, x, y, z, sx = 1, sy = 1, sz = 1) {
   const item = new T.Mesh(geometry, material(color));
@@ -35,7 +41,7 @@ function mesh(parent, geometry, color, x, y, z, sx = 1, sy = 1, sz = 1) {
   return item;
 }
 
-function groundMaterial() {
+function groundMaterial(alpine) {
   const ground = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.94 });
   ground.onBeforeCompile = shader => {
     shader.vertexShader = 'varying vec2 groundPoint;\n' + shader.vertexShader
@@ -54,11 +60,58 @@ function groundMaterial() {
         float soil = gritNoise(groundPoint * 5.7) * 0.61 + gritNoise(groundPoint * 28.0) * 0.39;
         float patches = gritNoise(groundPoint * 1.2 + vec2(22.4,9.7));
         float pebbles = smoothstep(0.67,0.93,gritNoise(groundPoint * 17.0) * 0.77 + soil * 0.23);
-        diffuseColor.rgb *= 0.72 + soil * 0.35 + patches * 0.21 - pebbles * 0.20;
+        diffuseColor.rgb *= 0.68 + soil * 0.36 + patches * 0.24 - pebbles * 0.21;
+        float detail = gritNoise(groundPoint * 39.0);
+        float moss = smoothstep(0.53,0.72,patches + soil * 0.17);
+        vec3 tint = ${alpine ? 'vec3(0.73,0.81,0.91)' : 'vec3(0.65,0.86,0.42)'};
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * tint, moss * 0.51);
+      `).replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        normal = normalize(normal + vec3(dFdx(detail), dFdy(detail), 0.0) * 0.32);
       `);
   };
-  ground.customProgramCacheKey = () => 'terrain-grit';
+  ground.customProgramCacheKey = () => 'terrain-grit-' + alpine;
   return ground;
+}
+
+function addSky(scene, palette, theme) {
+  const zenith = new T.Color({ forest: 0x698c9b, waterfall: 0x6c9ead, mountains: 0x537fac }[theme]);
+  const sky = new T.Mesh(new T.SphereGeometry(185, 24, 12), new T.ShaderMaterial({
+    side: T.BackSide, depthWrite: false,
+    uniforms: { horizon: { value: new T.Color(palette.fog) }, zenith: { value: zenith } },
+    vertexShader: `
+      varying vec3 ray;
+      void main() {
+        ray = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 horizon, zenith;
+      varying vec3 ray;
+      float cloudHash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7))) * 43758.5453); }
+      float cloudNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(cloudHash(i),cloudHash(i+vec2(1,0)),f.x),
+          mix(cloudHash(i+vec2(0,1)),cloudHash(i+1.0),f.x),f.y);
+      }
+      void main() {
+        vec3 direction = normalize(ray);
+        float elevation = max(0.0,direction.y);
+        vec3 color = mix(horizon,zenith,smoothstep(0.0,0.65,elevation));
+        vec2 p = direction.xz / (elevation + 0.22) * 2.8;
+        float cloud = 0.59 * cloudNoise(p) + 0.25 * cloudNoise(p * 2.06) + 0.10 * cloudNoise(p * 4.3);
+        float veil = smoothstep(0.42,0.69,cloud) * smoothstep(0.03,0.23,elevation);
+        color = mix(color,vec3(0.72,0.77,0.79),veil * 0.75);
+        gl_FragColor = vec4(color,1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `
+  }));
+  sky.renderOrder = -100;
+  scene.add(sky);
 }
 
 function atmosphere(world, theme, random, clock) {
@@ -132,12 +185,12 @@ function mountainRange(world, random, end) {
   const triangles = [];
   const stone = new T.Color(0x46546a);
   const snow = new T.Color(0xccdbdf);
-  const rings = 15;
-  const sides = 31;
+  const rings = 29;
+  const sides = 56;
   for (let peak = 0; peak < 14; peak++) {
     const centerX = -110 + peak * 16.5;
-    const centerZ = end === 0 ? -78 - random() * 44 : 58 + random() * 51;
-    const height = (end === 0 ? 23 : 32) + random() * 40;
+    const centerZ = end === 0 ? -99 - random() * 40 : 81 + random() * 47;
+    const height = (end === 0 ? 17 : 20) + random() * 26;
     const width = 17 + random() * 15;
     const phase = random() * Math.PI * 2;
     const slopeX = (random() - 0.5) * 16;
@@ -148,7 +201,7 @@ function mountainRange(world, random, end) {
       for (let segment = 0; segment <= sides; segment++) {
         const angle = segment / sides * Math.PI * 2;
         const serration = Math.sin(angle * 5 + phase) * 0.17 + Math.sin(angle * 9 - phase * 2.4) * 0.093;
-        const gully = Math.cos(angle * 14 + phase + Math.sin(altitude * 8.2) * 0.62) * 0.079;
+        const gully = Math.cos(angle * 14 + phase + Math.sin(altitude * 8.2) * 0.62) * 0.115 + Math.sin(angle * 21 + phase - altitude * 5.0) * 0.038;
         const radius = (1 - altitude) ** 1.05 * width * (1 + serration + gully) + 0.10;
         const baseY = altitude * height - 3.1;
         const ridge = (Math.sin(angle * 3.0 + phase) * 0.37 + Math.sin(angle * 7.0 - phase) * 0.17) * Math.sin(altitude * Math.PI) * 8.1;
@@ -172,7 +225,7 @@ function mountainRange(world, random, end) {
   geometry.setAttribute('color', new T.Float32BufferAttribute(tones,3));
   geometry.setIndex(triangles);
   geometry.computeVertexNormals();
-  world.add(new T.Mesh(geometry, new T.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true, side: T.DoubleSide })));
+  world.add(new T.Mesh(geometry, new T.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: T.DoubleSide })));
 }
 
 function makeEnvironment(theme) {
@@ -181,6 +234,7 @@ function makeEnvironment(theme) {
   const scene = new T.Scene();
   scene.background = new T.Color(palette.sky);
   scene.fog = new T.FogExp2(palette.fog, theme === 'forest' ? 0.013 : 0.010);
+  addSky(scene, palette, theme);
   scene.add(new T.HemisphereLight(0xfff4da, 0x536675, theme === 'waterfall' ? 2 : 1.61));
   const sunlight = new T.DirectionalLight(palette.sun, theme === 'waterfall' ? 2.25 : 2.70);
   sunlight.position.set(-17, 27, -26);
@@ -208,7 +262,14 @@ function makeEnvironment(theme) {
   sunlight.shadow.needsUpdate = true;
   const clock = { value: 0 };
   const wind = { value: 0 };
-  const floor = new T.PlaneGeometry(200, 215, 66, 66);
+  const alpine = theme === 'mountains';
+  const heightAt = (x, z) => {
+    const edge = Math.abs(x - Math.sin(z * 0.1) * 1.8);
+    const blend = T.MathUtils.smoothstep(edge, 5.5, 12);
+    const brokenGround = Math.sin(x * 0.24) * Math.cos(z * 0.19) * 1.18 + Math.sin(x * 0.88 + z * 0.52) * 0.18;
+    return -0.08 + blend * brokenGround;
+  };
+  const floor = new T.PlaneGeometry(200, 215, 138, 148);
   floor.rotateX(-Math.PI / 2);
   const positions = floor.attributes.position;
   const colors = [];
@@ -216,37 +277,24 @@ function makeEnvironment(theme) {
     const x = positions.getX(i);
     const z = positions.getZ(i) - 25;
     const clearing = Math.abs(x - Math.sin(z * 0.1) * 1.8);
-    const height = clearing < 7 ? -0.08 : Math.sin(x * 0.24) * Math.cos(z * 0.19) * 1.25 + (random() - 0.5) * 0.78;
+    const height = heightAt(x, z);
     positions.setXYZ(i, x, height, z);
-    const color = new T.Color(clearing < 3 + random() * 1.9 ? palette.path : palette.ground);
-    color.multiplyScalar(0.73 + random() * 0.46);
+    const edge = T.MathUtils.smoothstep(clearing, 2.0, 5.8);
+    const color = new T.Color(palette.path).lerp(new T.Color(palette.ground), edge);
+    if (alpine) {
+      const drift = Math.sin(x * 0.44 + Math.sin(z * 0.23)) * 0.55 + Math.cos(z * 0.46 + x * 0.24) * 0.45;
+      color.lerp(new T.Color(0xd1dbe0), T.MathUtils.smoothstep(drift, -0.24, 0.52) * (0.24 + edge * 0.72));
+    }
+    color.multiplyScalar(0.92 + random() * 0.16);
     colors.push(color.r, color.g, color.b);
   }
   floor.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
   floor.computeVertexNormals();
-  const terrain = new T.Mesh(floor, groundMaterial());
+  const terrain = new T.Mesh(floor, groundMaterial(alpine));
   terrain.receiveShadow = true;
   world.add(terrain);
 
-  for (let i = 0; i < 185; i++) {
-    const x = (random() < 0.5 ? -1 : 1) * ((theme === 'forest' ? 9.7 : 7.7) + random() * 47);
-    const z = 45 - random() * 159;
-    const size = 0.55 + random() * 1.15;
-    const height = size * (6 + random() * 6);
-    const base = -0.7;
-    mesh(world, trunkGeo, theme === 'forest' ? 0x443a29 : 0x4d4b3b, x, height / 2 + base, z, size * 0.39, height, size * 0.37);
-    if (theme === 'forest') {
-      for (let j = 0; j < 4; j++) {
-        const crown = mesh(world, crownGeo, palette.leaves[j], x + (random() - 0.5) * size * 4, base + height * (0.65 + j * 0.14), z + (random() - 0.5) * size * 4, size * (3.1 - j * 0.38), size * 2.5, size * (3.0 - j * 0.32));
-        crown.rotation.y = random() * 6;
-      }
-    } else {
-      for (let j = 0; j < 3; j++) {
-        const crown = mesh(world, coneGeo, palette.leaves[j], x, height * (0.45 + j * 0.22), z, size * (2.35 - j * 0.52), height * 0.56, size * (2.35 - j * 0.52));
-        crown.rotation.y = random() * 6;
-      }
-    }
-  }
+  const disposeWoodland = makeWoodland(world, random, heightAt, alpine);
 
   const stoneCount = 190;
   const stones = new T.InstancedMesh(rockGeo, material(palette.rock), stoneCount);
@@ -255,7 +303,7 @@ function makeEnvironment(theme) {
     const x = (random() - 0.5) * 82;
     const z = 11 - random() * 108;
     const scale = Math.abs(x) < 6 ? 0.12 + random() * 0.21 : 0.24 + random() ** 3 * 2.6;
-    transform.position.set(x, -0.22, z);
+    transform.position.set(x, heightAt(x, z) - scale * 0.21, z);
     transform.rotation.set(random(), random() * 7, random());
     transform.scale.set(scale * 1.55, scale, scale * 1.2);
     transform.updateMatrix();
@@ -273,8 +321,8 @@ function makeEnvironment(theme) {
     const z = 12 - random() * 83;
     const edge = Math.abs(x - Math.sin(z * 0.1) * 1.8);
     if (edge < 3.5 || edge > 19) continue;
-    const y = edge < 7 ? -0.09 : Math.sin(x * 0.24) * Math.cos(z * 0.19) * 1.25 - 0.15;
-    const h = 0.16 + random() * 0.64;
+    const y = heightAt(x, z) - 0.045;
+    const h = (0.11 + random() ** 2 * 0.54) * (alpine ? 0.61 : 1);
     blades.push(x - 0.07, y, z, x + 0.09, y, z, x + (random() - 0.5) * 0.29, y + h, z + 0.08);
     flex.push(0, 0, h);
   }
@@ -303,34 +351,8 @@ function makeEnvironment(theme) {
     mountainRange(world, random, 1);
   }
 
-  const batches = new Map();
-  for (const item of world.children) {
-    if (!item.isMesh || item.isInstancedMesh) continue;
-    const key = item.geometry.id + ':' + item.material.id;
-    if (!batches.has(key)) batches.set(key, []);
-    batches.get(key).push(item);
-  }
-  for (const items of batches.values()) {
-    const shadows = [trunkGeo,crownGeo,coneGeo].includes(items[0].geometry);
-    if (items.length < 4) {
-      for (const item of items) {
-        item.castShadow = shadows;
-        item.receiveShadow = shadows;
-      }
-      continue;
-    }
-    const batch = new T.InstancedMesh(items[0].geometry, items[0].material, items.length);
-    batch.castShadow = batch.receiveShadow = shadows;
-    items.forEach((item, index) => {
-      item.updateMatrix();
-      batch.setMatrixAt(index, item.matrix);
-      world.remove(item);
-    });
-    batch.computeBoundingSphere();
-    world.add(batch);
-  }
   atmosphere(world, theme, random, clock);
-  return { scene, world, terrain, clock, wind, sunlight };
+  return { scene, world, terrain, clock, wind, sunlight, disposeWoodland };
 }
 
 function limb(parent, start, end, width, color) {
@@ -410,8 +432,9 @@ function makeBow(world) {
 function disposeEnvironment(environment) {
   if (!environment) return;
   environment.gorge?.dispose();
+  environment.disposeWoodland?.();
   if (!environment.gorge) environment.sunlight?.shadow.dispose();
-  const shared = new Set([rockGeo, crownGeo, trunkGeo, coneGeo, blockGeo]);
+  const shared = new Set([rockGeo, crownGeo, trunkGeo, blockGeo]);
   const sharedMaterials = new Set(materials.values());
   environment.scene.traverse(item => {
     if (item.geometry && !shared.has(item.geometry)) item.geometry.dispose();

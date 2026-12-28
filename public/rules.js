@@ -22,6 +22,12 @@ export const POWER_LIMIT = 2;
 export const DRAW_SECONDS = 0.74;
 export const IMPACT_SECONDS = 1.42;
 export const PRESENTATION_DELAY_MS = 130;
+export const NAME_LIMIT = 24;
+
+export function displayName(value) {
+  if (typeof value !== 'string') return '';
+  return [...value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/\s+/gu, ' ')].slice(0, NAME_LIMIT).join('').trimEnd();
+}
 export const SIDE_LIMIT = 2.85;
 const STRAFE_SPEED = 5.4;
 

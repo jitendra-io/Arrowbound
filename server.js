@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomInt } from 'node:crypto';
 import { WebSocketServer } from 'ws';
-import { arenas, newMatch, startShot, resolveShot, flightResolveMs, strafe, IMPACT_SECONDS, PRESENTATION_DELAY_MS } from './public/rules.js';
+import { arenas, newMatch, startShot, resolveShot, flightResolveMs, strafe, displayName, IMPACT_SECONDS, PRESENTATION_DELAY_MS } from './public/rules.js';
 
 const files = {
   '/': ['public/index.html', 'text/html'],
@@ -79,9 +79,14 @@ sockets.on('connection', socket => {
     if (!message || typeof message !== 'object') return;
     if (room && rooms.get(room.code) !== room) room = undefined;
     if (message.type === 'leave') leave();
+    const name = displayName(message.name);
+    if (!room && (message.type === 'create' || message.type === 'join') && !name) {
+      send(socket, { type: 'error', message: 'Enter a display name to play online.' });
+      return;
+    }
     if (!room && message.type === 'create' && Object.hasOwn(arenas, message.arena)) {
       const code = roomCode();
-      room = { code, players: [socket], state: newMatch(message.arena), busy: false, positions: [0, 0], directions: [0, 0], lastMove: performance.now() };
+      room = { code, players: [socket], names: [name], state: newMatch(message.arena), busy: false, positions: [0, 0], directions: [0, 0], lastMove: performance.now() };
       rooms.set(code, room);
       send(socket, { type: 'room', code, player: 0 });
     } else if (!room && message.type === 'join') {
@@ -92,8 +97,9 @@ sockets.on('connection', socket => {
       }
       room = candidate;
       room.players.push(socket);
+      room.names.push(name);
       room.lastMove = performance.now();
-      room.players.forEach((client, player) => send(client, { type: 'start', player, state: room.state, positions: room.positions }));
+      room.players.forEach((client, player) => send(client, { type: 'start', player, names: room.names, state: room.state, positions: room.positions }));
     } else if (room && room.players.length === 2 && !room.state.finished && message.type === 'move' && [-1, 0, 1].includes(message.direction)) {
       advance(room);
       room.directions[room.players.indexOf(socket)] = message.direction;

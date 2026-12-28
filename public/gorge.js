@@ -51,7 +51,11 @@ const limestone = `
   float moss = smoothstep(0.45,0.69,fbm(p * 0.5 + vec2(9.1,-5.0)) + (0.42 - abs(sin(p.y * 0.30))) * 0.19);
   vec3 stone = mix(vec3(0.19,0.22,0.208),vec3(0.52,0.54,0.476),mineral + grit);
   vec3 growth = mix(vec3(0.060,0.102,0.052),vec3(0.27,0.34,0.124),mineral + grit);
-  diffuseColor.rgb *= mix(stone,growth,moss) * (1.0 - seam * (0.61 - moss * 0.20));
+  float fractures = smoothstep(0.94,0.998,abs(sin(p.x * 1.4 + fbm(p * 0.76) * 8.0 + p.y * 0.19)));
+  float runoff = smoothstep(0.42,0.69,fbm(p * vec2(1.9,0.13) + 17.0));
+  float wet = runoff * (1.0 - smoothstep(-2.0,13.0,p.y));
+  diffuseColor.rgb *= mix(stone,growth,moss) * (1.0 - seam * (0.61 - moss * 0.20))
+    * (1.0 - wet * 0.49 - fractures * 0.18) * (0.84 + 0.27 * noise(p * 44.0));
 `;
 
 function plankGeometry(random, zLength, halfWidth = 3.48) {
@@ -191,8 +195,10 @@ function cliff(world, rock, back, side, random) {
     const along = (u - 0.5) * (back ? 84 : 123);
     const height = -7.1 + v * (back ? 30 + 4.6 * Math.sin(along * .11) : 11 + 3.5 * Math.sin(along * 0.091));
     const ledge = Math.sin(height * 1.89 + Math.sin(along * .37) * 1.4) * (back ? 0.92 : 0.53);
+    const ribs = Math.sin(along * 0.31 + Math.sin(height * 0.42) * 0.55);
     const displacement = Math.sin(along * 0.49 + height * 0.31) * 0.62 + ledge
-      + Math.sin(along * 0.17) * 1.27 + (random() - 0.5) * 0.64;
+      + Math.sin(along * 0.17) * 1.27 + ribs ** 3 * (back ? 1.16 : 0.76)
+      + Math.sin(along * 1.7 + height * 1.2) * 0.18 + (random() - 0.5) * 0.27;
     if (back) positions.setXYZ(i, along, height, side > 0 ? 38 + displacement : -66 + displacement);
     else positions.setXYZ(i, side * (10.6 + displacement + v * 1.72), height, along - 29);
   }
@@ -202,7 +208,7 @@ function cliff(world, rock, back, side, random) {
   world.add(item);
 }
 
-function makeLeafAtlas(random, fern) {
+function makeLeafAtlas(random, fern, alpine = false) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
   const ctx = canvas.getContext('2d');
@@ -225,6 +231,20 @@ function makeLeafAtlas(random, fern) {
       const reach = (fern ? 42 : 34) * Math.sin(t * Math.PI) * (0.72 + random() * 0.35);
       for (const side of [-1,1]) {
         ctx.fillStyle = colors[Math.floor(random() * colors.length)];
+        if (alpine) {
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          for (let needle = 0; needle < 12; needle++) {
+            const along = needle / 12;
+            const px = along * side * reach;
+            const py = y - along * reach * 0.72;
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + side * (4 + random() * 10), py - (needle % 2 ? 7 : -6));
+          }
+          ctx.stroke();
+          continue;
+        }
         ctx.beginPath();
         ctx.moveTo(-2,y + 3);
         ctx.quadraticCurveTo(side * reach * 0.63, y - reach * 0.86, side * reach, y - reach * 0.65);
@@ -279,6 +299,87 @@ function foliageMaterial(map, alphaTest) {
     `);
   };
   return material;
+}
+
+export function makeWoodland(world, random, heightAt, alpine) {
+  const canopyMap = makeLeafAtlas(random, false, alpine);
+  const fernMap = makeLeafAtlas(random, true);
+  const limbs = [], crowns = [], ferns = [];
+  for (let i = 0; i < 152; i++) {
+    const side = i % 2 ? -1 : 1;
+    const z = 36 - random() * 132;
+    const x = side * (8.3 + random() ** 1.7 * 49);
+    if (limbs.some(({ base }) => base && Math.hypot(base.x - x, base.z - z) < 2.4)) continue;
+    const base = new T.Vector3(x, heightAt(x, z) - 0.13, z);
+    const h = (alpine ? 4.7 : 7.5) + random() ** 0.8 * (alpine ? 9 : 12);
+    const tip = base.clone().add(new T.Vector3((random() - 0.5) * 2.4, h, (random() - 0.5) * 2));
+    const fork = base.clone().lerp(tip, 0.55);
+    const radius = h * (alpine ? 0.023 : 0.033);
+    limbs.push({ base, end: fork, radius }, { start: fork, end: tip, radius: radius * 0.67 });
+    const count = alpine ? 31 : 18;
+    for (let j = 0; j < count; j++) {
+      const t = j / count;
+      const angle = i + j * 2.399 + random() * 0.8;
+      const reach = h * (alpine ? (1 - t) * 0.25 + 0.016 : (0.16 + Math.sin(t * Math.PI) * 0.14)) * (0.58 + random() * 0.53);
+      const root = base.clone().lerp(tip, (alpine ? 0.22 : 0.45) + t * (alpine ? 0.76 : 0.5));
+      const end = root.clone().add(new T.Vector3(Math.cos(angle) * reach, h * (alpine ? -0.035 : 0.085), Math.sin(angle) * reach));
+      limbs.push({ start: root, end, radius: radius * (1 - t * 0.74) * 0.36 });
+      const size = reach * (alpine ? 1.53 : 1.8) + 0.45;
+      for (let k = 0; k < (alpine ? 2 : 3); k++) {
+        crowns.push({ point: end.clone().lerp(root, k * 0.24), angle: angle + k * 1.85, size, tilt: alpine ? 0.52 + random() : 0.43 + random() * 0.74 });
+      }
+    }
+  }
+  for (let i = 0; i < (alpine ? 105 : 350); i++) {
+    const x = (i % 2 ? -1 : 1) * (4.4 + random() ** 1.6 * 20);
+    const z = 25 - random() * 103;
+    const size = (0.32 + random() * 0.9) * (alpine ? 0.65 : 1.3);
+    for (let j = 0; j < 3; j++) {
+      ferns.push({ point: new T.Vector3(x, heightAt(x, z) + size * 0.43, z), angle: i + j * Math.PI / 3, size, tilt: 0.15 });
+    }
+  }
+  const bark = proceduralMaterial(`
+    vec2 bark = vec2(surfaceUv.x * 49.0, surfacePosition.y * 5.0);
+    float grain = fbm(bark * vec2(1.0,0.17));
+    float cracks = smoothstep(0.55,0.78,noise(bark * vec2(2.3,0.11) + grain));
+    diffuseColor.rgb *= 0.61 + grain * 0.86 - cracks * 0.44;
+  `, { color: alpine ? 0x665647 : 0x645442, roughness: 0.98 });
+  const wood = new T.InstancedMesh(new T.CylinderGeometry(0.66, 1, 1, 8), bark, limbs.length);
+  const transform = new T.Object3D();
+  const up = new T.Vector3(0, 1, 0);
+  const delta = new T.Vector3();
+  limbs.forEach(({ base, start = base, end, radius }, i) => {
+    delta.subVectors(end, start);
+    const length = delta.length();
+    transform.position.copy(start).lerp(end, 0.5);
+    transform.quaternion.setFromUnitVectors(up, delta.normalize());
+    transform.scale.set(radius, length + radius * 0.32, radius);
+    transform.updateMatrix();
+    wood.setMatrixAt(i, transform.matrix);
+  });
+  wood.castShadow = wood.receiveShadow = true;
+  world.add(wood);
+  const layers = [[crowns, canopyMap], [ferns, fernMap]].map(([cards, map]) => {
+    const alphaTest = 0.43;
+    const batch = new T.InstancedMesh(new T.PlaneGeometry(), foliageMaterial(map, alphaTest), cards.length);
+    cards.forEach(({ point, angle, size, tilt }, i) => {
+      transform.position.copy(point);
+      transform.rotation.set(tilt, angle, (random() - 0.5) * 0.9, 'YXZ');
+      transform.scale.set(size * 1.35, size, 1);
+      transform.updateMatrix();
+      batch.setMatrixAt(i, transform.matrix);
+      batch.setColorAt(i, new T.Color().setScalar(0.56 + random() * 0.65));
+    });
+    batch.castShadow = batch.receiveShadow = true;
+    batch.customDepthMaterial = new T.MeshDepthMaterial({ map, alphaTest, side: T.DoubleSide, depthPacking: T.RGBADepthPacking });
+    world.add(batch);
+    return batch;
+  });
+  return () => {
+    canopyMap.dispose();
+    fernMap.dispose();
+    for (const layer of layers) layer.customDepthMaterial.dispose();
+  };
 }
 
 function foliage(world, random) {
@@ -518,7 +619,7 @@ function shafts(world) {
 export function makeGorge(scene,world,sunlight,random) {
   const started = performance.now();
   const time = { value: 0 };
-  const rock = proceduralMaterial(limestone,{ roughness: 0.89, side: T.DoubleSide });
+  const rock = proceduralMaterial(limestone,{ roughness: 0.82, side: T.DoubleSide });
   cliff(world,rock,true,0,random);
   cliff(world,rock,true,1,random);
   cliff(world,rock,false,-1,random);

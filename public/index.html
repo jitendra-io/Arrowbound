@@ -24,6 +24,10 @@
         <div class="shot-callout" id="shot-callout" aria-live="polite" hidden></div>
         <div id="reticle" hidden aria-hidden="true"><i></i></div>
         <span id="opponent-label" class="opponent-label" hidden></span>
+        <div class="dodge-controls" id="dodge-controls" aria-label="Dodge incoming arrow" hidden>
+          <button data-strafe="0,-1" data-defender aria-label="Dodge left">←</button>
+          <button data-strafe="0,1" data-defender aria-label="Dodge right">→</button>
+        </div>
         <div id="render-error" class="render-error" hidden>3D rendering requires a WebGL-capable browser.</div>
         <div class="stage-footer"><span class="pill"><i></i><span id="stage-status">Ready to duel</span></span><span class="stage-tip" id="stage-tip">Two players · Six arrows each</span></div>
       </div>
