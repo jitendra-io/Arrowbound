@@ -15,6 +15,7 @@ export const arrows = {
 const normalDamage = { head: 10, body: 7, limb: 4, splash: 0, miss: 0 };
 
 export const DISTANCE = 46;
+export const DUEL_DISTANCES = [DISTANCE, 60, 75];
 export const LAUNCH_HEIGHT = 2.7;
 export const MAX_HEALTH = 150;
 export const LIMIT = 6;
@@ -46,9 +47,10 @@ export const archerBody = {
   ]
 };
 
-export function newMatch(arena, unlimitedElements = false) {
+export function newMatch(arena, unlimitedElements = false, distance = DISTANCE) {
   return {
-    arena, unlimitedElements, turn: 0, health: [MAX_HEALTH, MAX_HEALTH], remaining: [LIMIT, LIMIT],
+    arena, unlimitedElements, distance: DUEL_DISTANCES.includes(distance) ? distance : DISTANCE,
+    turn: 0, health: [MAX_HEALTH, MAX_HEALTH], remaining: [LIMIT, LIMIT],
     usedPowers: [[], []], normalHits: [0, 0],
     shots: 0, last: null, winner: null, finished: false
   };
@@ -71,7 +73,7 @@ export function crosswind(arena, shots) {
   return arenas[arena].wind * (0.75 + 0.25 * Math.cos(Math.floor(shots / 2) * 1.7));
 }
 
-export function trajectory(shot, arena, index) {
+export function trajectory(shot, arena, index, distance = DISTANCE) {
   const originX = shot.originX ?? 0;
   const speed = 18.5 + shot.power * 0.40;
   const drag = shot.element === 'storm' ? 0.09 : shot.element === 'water' ? 0.11 : 0.15;
@@ -86,7 +88,7 @@ export function trajectory(shot, arena, index) {
     const inertial = travel(time);
     return LAUNCH_HEIGHT + up * inertial - gravity * (time - inertial) / drag;
   };
-  const planeTime = timeAtDistance(DISTANCE);
+  const planeTime = timeAtDistance(distance);
   let above = 0;
   let below = 1;
   while (height(below) > 0) below *= 2;
@@ -123,11 +125,11 @@ function capsule([x, y, z], [ax, ay, az], [bx, by, bz], radius) {
   return (x - ax - factor * dx) ** 2 + (y - ay - factor * dy) ** 2 + (z - az - factor * dz) ** 2 <= radius ** 2;
 }
 
-function attack(flight, ability, position) {
-  const maxDepth = Math.min(DISTANCE + 0.72, flight.at(flight.floorTime)[2]);
-  for (let depth = DISTANCE - 0.78; depth <= maxDepth; depth += 0.048) {
+function attack(flight, ability, position, distance) {
+  const maxDepth = Math.min(distance + 0.72, flight.at(flight.floorTime)[2]);
+  for (let depth = distance - 0.78; depth <= maxDepth; depth += 0.048) {
     const [x, y] = flight.at(flight.timeAtDistance(depth));
-    const point = [x - position, y, DISTANCE - depth];
+    const point = [x - position, y, distance - depth];
     const { head, torso } = archerBody;
     if (ellipsoid(point, head.center, head.radii, 0)) return { zone: 'head', force: 43, depth };
     if (ellipsoid(point, torso.center, torso.radii, 0) || capsule(point, [0, 3.15, 0.02], [0.05, 3.60, 0.04], 0.21)) {
@@ -139,7 +141,7 @@ function attack(flight, ability, position) {
   }
 
   if (ability.splash && flight.reachesTarget) {
-    const [x, y] = flight.at(flight.timeAtDistance(DISTANCE));
+    const [x, y] = flight.at(flight.timeAtDistance(distance));
     const point = [x - position, y, 0];
     const { head, torso } = archerBody;
     if (ellipsoid(point, head.center, head.radii, ability.reach) ||
@@ -151,8 +153,8 @@ function attack(flight, ability, position) {
   return { zone: 'miss', force: 0, depth: null };
 }
 
-export function flightResolveMs(shot, arena) {
-  return (DRAW_SECONDS + trajectory(shot, arena, shot.index).duration) * 1000;
+export function flightResolveMs(shot, arena, distance = DISTANCE) {
+  return (DRAW_SECONDS + trajectory(shot, arena, shot.index, distance).duration) * 1000;
 }
 
 export function startShot(state, player, shot, positions) {
@@ -165,10 +167,11 @@ export function startShot(state, player, shot, positions) {
 
 export function resolveShot(state, shot, positions) {
   const { player, opponent } = shot;
-  const flight = trajectory(shot, state.arena, shot.index);
+  const distance = state.distance ?? DISTANCE;
+  const flight = trajectory(shot, state.arena, shot.index, distance);
   const ability = arrows[shot.element];
   const defenderX = -positions[opponent];
-  const { zone, force, depth } = attack(flight, ability, defenderX);
+  const { zone, force, depth } = attack(flight, ability, defenderX, distance);
   const health = [...state.health];
   const remaining = [...state.remaining];
   const usedPowers = state.usedPowers.map((used, index) =>

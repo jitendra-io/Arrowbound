@@ -1,4 +1,4 @@
-import { arenas, arrows, LIMIT, MAX_HEALTH, NAME_LIMIT, POWER_LIMIT, IMPACT_SECONDS, PRESENTATION_DELAY_MS, newMatch, arrowAvailable, startShot, resolveShot, flightResolveMs, strafe, crosswind, displayName } from './rules.js';
+import { arenas, arrows, DISTANCE, DUEL_DISTANCES, LIMIT, MAX_HEALTH, NAME_LIMIT, POWER_LIMIT, IMPACT_SECONDS, PRESENTATION_DELAY_MS, newMatch, arrowAvailable, startShot, resolveShot, flightResolveMs, strafe, crosswind, displayName } from './rules.js';
 import { createView } from './scene.js';
 
 const byId = id => document.getElementById(id);
@@ -8,6 +8,7 @@ const content = byId('dialog-content');
 const reticle = byId('reticle');
 const power = byId('power');
 const shotIdentity = byId('shot-identity');
+const distanceOptions = DUEL_DISTANCES.map(distance => '<option value="' + distance + '">' + distance + ' m</option>').join('');
 const incomingFrame = byId('incoming-view');
 const opponentLabel = byId('opponent-label');
 const unlockNotice = byId('unlock-notice');
@@ -236,7 +237,7 @@ function render() {
   byId('zone').textContent = (arena.subtitle + (mode === 'lobby' ? '' : perspective === 0 ? ' · NORTH END' : ' · SOUTH END')).toUpperCase();
   const wind = crosswind(state.arena, shot?.index ?? state.shots);
   byId('wind').textContent = (wind > 0 ? '→ ' : '← ') + Math.abs(wind).toFixed(1) + ' m/s²';
-  byId('round').textContent = 'ROUND ' + (Math.floor(state.shots / 2) + 1);
+  byId('round').textContent = 'ROUND ' + (Math.floor(state.shots / 2) + 1) + ' · ' + (state.distance ?? DISTANCE) + ' m';
   const visibleState = impactLanded && pending ? pending : state;
   const archer = loadoutPlayer();
   element = arrowAvailable(visibleState, archer, selectedElements[archer]) ? selectedElements[archer] : 'normal';
@@ -289,20 +290,21 @@ function render() {
 }
 
 function showTurn() {
-  aim = { yaw: 0, pitch: 0.112 };
+  aim = { yaw: 0, pitch: 0.112 * (state.distance ?? DISTANCE) / DISTANCE };
   byId('shot-callout').hidden = true;
-  view?.setArena(state.arena);
+  view?.setArena(state.arena, state.distance);
   view?.setTurn(state.shots, state.turn, mode === 'online' && player !== state.turn);
   render();
 }
 
 function startLocal() {
   const unlimitedElements = mode === 'local' ? state.unlimitedElements : byId('local-unlimited-elements').checked;
+  const distance = mode === 'local' ? state.distance : Number(byId('local-distance').value);
   clearUnlock();
   view?.enableSound();
   dialog.close();
   mode = 'local';
-  state = newMatch(state.arena, unlimitedElements);
+  state = newMatch(state.arena, unlimitedElements, distance);
   selectedElements.fill('normal');
   resetMovement();
   showTurn();
@@ -418,7 +420,7 @@ function release() {
       ready = true;
       commitWhenReady();
     }, IMPACT_SECONDS * 1000);
-  }, flightResolveMs(fired, state.arena));
+  }, flightResolveMs(fired, state.arena, state.distance));
 }
 
 function showDialog(html) {
@@ -437,7 +439,7 @@ function showResults() {
 }
 
 function onlineMenu(message = '') {
-  showDialog('<span class="eyebrow">PRIVATE MATCH</span><h2>Play online</h2><p>Enter your name, then create a room or join with a friend’s code.</p><label class="name-field">Display name<input id="player-name" maxlength="' + NAME_LIMIT + '" autocomplete="nickname" required></label><fieldset class="room-options"><legend>Room settings</legend><label><input type="checkbox" id="unlimited-elements"> Unlimited elemental arrows</label><small>All arrows are available from the first turn for both players.</small></fieldset><button id="host" class="primary">Create room <span>↗</span></button><form id="join" class="join-row"><input id="room-input" aria-label="Room code" maxlength="5" minlength="5" pattern="[A-Za-z2-9]{5}" required placeholder="Room code"><button class="secondary">Join</button></form><p id="room-message" role="status"></p><button id="cancel-online" class="secondary">Cancel</button>');
+  showDialog('<span class="eyebrow">PRIVATE MATCH</span><h2>Play online</h2><p>Enter your name, then create a room or join with a friend’s code.</p><label class="name-field">Display name<input id="player-name" maxlength="' + NAME_LIMIT + '" autocomplete="nickname" required></label><fieldset class="room-options"><legend>Room settings</legend><label><input type="checkbox" id="unlimited-elements"> Unlimited elemental arrows</label><small>All arrows are available from the first turn for both players.</small><label for="room-distance">Distance <select id="room-distance">' + distanceOptions + '</select></label></fieldset><button id="host" class="primary">Create room <span>↗</span></button><form id="join" class="join-row"><input id="room-input" aria-label="Room code" maxlength="5" minlength="5" pattern="[A-Za-z2-9]{5}" required placeholder="Room code"><button class="secondary">Join</button></form><p id="room-message" role="status"></p><button id="cancel-online" class="secondary">Cancel</button>');
   const nameInput = byId('player-name');
   nameInput.value = onlineName;
   nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
@@ -451,7 +453,8 @@ function onlineMenu(message = '') {
   byId('room-message').textContent = message;
   byId('room-message').hidden = !message;
   byId('host').addEventListener('click', () => enter({
-    type: 'create', arena: state.arena, unlimitedElements: byId('unlimited-elements').checked
+    type: 'create', arena: state.arena, unlimitedElements: byId('unlimited-elements').checked,
+    distance: Number(byId('room-distance').value)
   }));
   byId('join').addEventListener('submit', event => {
     event.preventDefault();
@@ -515,6 +518,7 @@ dialog.addEventListener('close', () => {
   oldSocket?.close();
 });
 
+byId('local-distance').innerHTML = distanceOptions;
 byId('local').addEventListener('click', startLocal);
 byId('online').addEventListener('click', () => onlineMenu());
 byId('exit').addEventListener('click', exitMatch);

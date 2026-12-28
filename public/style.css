@@ -135,3 +135,4 @@ dialog .primary,dialog .secondary{width:100%;margin-top:8px}
 .room-options legend{padding:0 4px;font-size:11px}
 .room-options label{display:flex;align-items:center;gap:7px;font-weight:700}
 .room-options input{accent-color:#c5f18b}
+.room-options select{margin-left:auto;color:var(--text);background:#101712;border:1px solid #435243;border-radius:5px;padding:4px 8px;font:inherit}

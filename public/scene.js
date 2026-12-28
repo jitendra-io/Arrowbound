@@ -476,10 +476,10 @@ function sidestep(avatar, seconds, directionScale) {
   }
 }
 
-function makeWall(world, theme) {
+function makeWall(world, theme, distance) {
   const width = 16.4;
   const height = 4.8;
-  const front = new T.Vector3(0, height / 2, -DISTANCE - 1.9);
+  const front = new T.Vector3(0, height / 2, -distance - 1.9);
   const color = new T.Color(themes[theme].rock);
   mesh(world, blockGeo, color.getHex(), 0, height / 2, front.z - 0.51, width, height, 0.99);
   for (let row = 0; row < 5; row++) {
@@ -576,16 +576,19 @@ export function createView(container, insetFrame) {
   }
   let previewShot = { yaw: 0, pitch: 0.112, element: 'normal', originX: 0 };
   let currentTheme;
-  function setArena(theme) {
-    if (theme === currentTheme) return;
+  let distance = DISTANCE;
+  function setArena(theme, nextDistance = DISTANCE) {
+    if (theme === currentTheme && nextDistance === distance) return;
     for (const end of ends) end.effects.dispose();
     clearArrows();
     disposeEnvironment(environment);
     currentTheme = theme;
+    distance = nextDistance;
     environment = makeEnvironment(theme);
+    if (theme === 'waterfall') environment.world.scale.z = distance / DISTANCE;
     duelWorld = new T.Group();
     environment.scene.add(duelWorld);
-    wall = makeWall(duelWorld, theme);
+    wall = makeWall(duelWorld, theme, distance);
     rival = makeOpponent(duelWorld);
     shooterAvatar = makeOpponent(duelWorld);
     shooterAvatar.rival.rotation.y = Math.PI;
@@ -608,7 +611,7 @@ export function createView(container, insetFrame) {
   }
 
   function positionArchers(shooterX = positions[currentPlayer], defenderX = -positions[1 - currentPlayer]) {
-    rival.rival.position.set(defenderX, 0, -DISTANCE);
+    rival.rival.position.set(defenderX, 0, -distance);
     shooterAvatar.rival.position.set(shooterX, 0, 6.95);
     rivalShadow.position.x = defenderX - 0.30;
   }
@@ -631,7 +634,7 @@ export function createView(container, insetFrame) {
     rival.speed = shooterAvatar.speed = 0;
     const opponent = 1 - player;
     environment.world.rotation.y = player * Math.PI;
-    environment.world.position.z = player ? -DISTANCE : 0;
+    environment.world.position.z = player ? -distance : 0;
     environment.world.updateMatrixWorld(true);
     environment.scene.background.set(themes[currentTheme].sky);
     environment.scene.fog.color.set(themes[currentTheme].fog);
@@ -663,10 +666,10 @@ export function createView(container, insetFrame) {
     const pointer = new T.Vector2((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
     const aimRay = new T.Raycaster();
     aimRay.setFromCamera(pointer, camera);
-    const point = aimRay.ray.intersectPlane(new T.Plane(new T.Vector3(0, 0, 1), DISTANCE), new T.Vector3());
+    const point = aimRay.ray.intersectPlane(new T.Plane(new T.Vector3(0, 0, 1), distance), new T.Vector3());
     if (!point) return null;
     const x = point.x - positions[currentPlayer];
-    return { yaw: T.MathUtils.clamp(Math.atan2(x, DISTANCE), -0.45, 0.45), pitch: T.MathUtils.clamp(Math.atan2(point.y - LAUNCH_HEIGHT, Math.hypot(DISTANCE, x)), -0.16, 0.75) };
+    return { yaw: T.MathUtils.clamp(Math.atan2(x, distance), -0.45, 0.45), pitch: T.MathUtils.clamp(Math.atan2(point.y - LAUNCH_HEIGHT, Math.hypot(distance, x)), -0.16, 0.75) };
   }
 
   function preview(shot, index, active) {
@@ -674,15 +677,15 @@ export function createView(container, insetFrame) {
     previewShot = shot;
     if (!animation) arrow.select(shot.element);
     if (!active) return null;
-    const flight = trajectory(shot, currentTheme, index);
+    const flight = trajectory(shot, currentTheme, index, distance);
     const limit = Math.min(flight.duration, 0.74);
     guide.children.forEach((dot, i) => {
       const [x, y, z] = flight.at((i + 3) * limit / 17);
       dot.position.set(x, y, -z);
     });
-    const x = Math.tan(shot.yaw) * DISTANCE;
-    const y = LAUNCH_HEIGHT + Math.tan(shot.pitch) * Math.hypot(DISTANCE, x);
-    const projected = new T.Vector3(x + shot.originX, y, -DISTANCE).project(camera);
+    const x = Math.tan(shot.yaw) * distance;
+    const y = LAUNCH_HEIGHT + Math.tan(shot.pitch) * Math.hypot(distance, x);
+    const projected = new T.Vector3(x + shot.originX, y, -distance).project(camera);
     return [(projected.x + 1) * 50, (1 - projected.y) * 50];
   }
 
@@ -735,7 +738,7 @@ export function createView(container, insetFrame) {
     arrow.nock(bow.nock(nock), heading);
     const launchTip = arrow.root.position.clone();
     const launchDirection = heading.clone();
-    const flight = trajectory(shot, currentTheme, shot.index);
+    const flight = trajectory(shot, currentTheme, shot.index, distance);
     const origin = flight.at(0);
     const initialVelocity = flight.velocityAt(0);
     const velocity = new T.Vector3(initialVelocity[0], initialVelocity[1], -initialVelocity[2]);
@@ -807,7 +810,7 @@ export function createView(container, insetFrame) {
     receiveFocus.lerp(receiveImpact, settle);
     const defender = -positions[1 - currentPlayer];
     const approach = T.MathUtils.smoothstep(progress, 0.51, 1);
-    receivingCamera.position.set(defender + 1.8, 5.4, -DISTANCE + 0.55).lerp(receiveAnchor, approach);
+    receivingCamera.position.set(defender + 1.8, 5.4, -distance + 0.55).lerp(receiveAnchor, approach);
     receivingCamera.fov = 56 - T.MathUtils.smoothstep(progress, 0.22, 0.94) * 9;
     receivingCamera.aspect = aspect;
     receivingCamera.lookAt(receiveFocus);
@@ -817,7 +820,7 @@ export function createView(container, insetFrame) {
   }
 
   function observerView() {
-    receivingCamera.position.set(-positions[1 - currentPlayer] + 1.95, 5.55, -DISTANCE + 0.52);
+    receivingCamera.position.set(-positions[1 - currentPlayer] + 1.95, 5.55, -distance + 0.52);
     receivingCamera.aspect = camera.aspect;
     receivingCamera.fov = 49;
     receivingCamera.lookAt(positions[currentPlayer], 3.2, 3);
