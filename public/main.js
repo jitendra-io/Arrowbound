@@ -219,15 +219,15 @@ function render() {
   const shared = mode === 'local' && shot;
   shotIdentity.hidden = !shot;
   byId('dodge-controls').hidden = !shot || defendingSlot() === null || impactLanded;
-  incomingFrame.hidden = !(view && shared && !drawing);
-  viewport.dataset.view = incoming && !drawing ? 'receiving' : 'shooter';
+  incomingFrame.hidden = !(view && shared);
+  viewport.dataset.view = incoming ? 'receiving' : 'shooter';
   if (shot) {
     const arrow = arrows[shot.element];
     viewport.style.setProperty('--shot-color', arrow.color);
     byId('shot-element-icon').textContent = arrow.mark;
     byId('shot-element-name').textContent = arrow.name + ' arrow';
-    byId('shot-source').textContent = incoming ? 'Incoming from ' + playerName(shot.player) : shared ? playerName(shot.player) + ' → ' + playerName(shot.opponent) : 'Your shot';
-    byId('incoming-title').textContent = 'Player ' + (2 - shot.player) + ' · Incoming';
+    byId('shot-source').textContent = incoming ? (drawing ? 'Draw by ' : 'Incoming from ') + playerName(shot.player) : shared ? playerName(shot.player) + ' → ' + playerName(shot.opponent) : 'Your shot';
+    byId('incoming-title').textContent = playerName(shot.opponent) + (drawing ? ' · Opponent drawing' : ' · Incoming');
   }
   byId('mode').textContent = { lobby: 'Arena lobby', local: 'Local duel', online: 'Online duel' }[mode];
   byId('arena-name').textContent = arena.name;
@@ -340,6 +340,8 @@ function receiveLaunch(shot, delay = 0) {
     if (activeShot !== shot) return;
     drawing = false;
     byId('stage-status').textContent = viewMode === 'receiver' ? 'Incoming arrow' : 'Arrow released';
+    if (viewMode === 'receiver') byId('shot-source').textContent = 'Incoming from ' + playerName(shot.player);
+    if (viewMode === 'shared') byId('incoming-title').textContent = playerName(shot.opponent) + ' · Incoming';
     viewport.dataset.view = viewMode === 'receiver' ? 'receiving' : 'shooter';
     incomingFrame.hidden = viewMode !== 'shared';
   });
@@ -515,7 +517,7 @@ byId('exit').addEventListener('click', exitMatch);
 byId('shoot').addEventListener('click', release);
 power.addEventListener('input', updateAim);
 byId('help').addEventListener('click', () => {
-  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 100 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Consecutive Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot ends the streak. Earned unlocks stay available for the match. You can fire up to two different elemental arrows, once each.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
+  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 150 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Consecutive Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot ends the streak. Earned unlocks stay available for the match. You can fire up to two different elemental arrows, once each.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
   byId('close-help').addEventListener('click', () => dialog.close());
 });
 

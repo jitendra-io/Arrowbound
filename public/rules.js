@@ -16,7 +16,7 @@ const normalDamage = { head: 10, body: 7, limb: 4, splash: 0, miss: 0 };
 
 export const DISTANCE = 46;
 export const LAUNCH_HEIGHT = 2.7;
-export const MAX_HEALTH = 100;
+export const MAX_HEALTH = 150;
 export const LIMIT = 6;
 export const POWER_LIMIT = 2;
 export const DRAW_SECONDS = 0.74;

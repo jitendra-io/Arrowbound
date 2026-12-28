@@ -392,7 +392,7 @@ function makeOpponent(world) {
   rivalBow.position.set(0.56, 3.14, 0.45);
   rivalBow.rotation.z = -0.45;
   rivalBow.scale.setScalar(0.82);
-  return { rival, armor, sash, stuckArrows, limbs, boots, previousX: null, stride: 0, speed: 0 };
+  return { rival, armor, sash, stuckArrows, limbs, boots, rivalBow, previousX: null, stride: 0, speed: 0 };
 }
 
 const stepStart = new T.Vector3();
@@ -780,6 +780,17 @@ export function createView(container, insetFrame) {
     return receivingCamera;
   }
 
+  function opponentDrawView(shot, time, aspect) {
+    const draw = T.MathUtils.smoothstep(time, -DRAW_SECONDS, 0);
+    receivingCamera.aspect = aspect;
+    receivingCamera.fov = 43;
+    receivingCamera.position.set(shot.originX + 3.75, 4.48, 3.45 + draw * 0.28);
+    receivingCamera.lookAt(shot.originX + 0.15, 3.50, 6.44);
+    receivingCamera.updateProjectionMatrix();
+    receivingCamera.updateMatrixWorld();
+    return receivingCamera;
+  }
+
   let previousFrame = 0;
   renderer.setAnimationLoop(now => {
     if (!environment) return;
@@ -938,8 +949,13 @@ export function createView(container, insetFrame) {
     camera.lookAt(cameraCenter);
     camera.updateMatrixWorld();
     const incoming = Boolean(activeShot?.released && shotTime >= 0);
-    const receiverMain = observing || incoming && activeShot.viewMode === 'receiver';
-    const primary = receiverMain ? incoming ? receiveView(activeShot, shotTime, camera.aspect) : observerView() : camera;
+    const receiverMain = observing || activeShot?.viewMode === 'receiver';
+    const watchingDraw = Boolean(activeShot && shotTime < 0.085);
+    const defenderView = aspect => {
+      if (watchingDraw) return opponentDrawView(activeShot.shot, shotTime, aspect);
+      return incoming ? receiveView(activeShot, shotTime, aspect) : observerView();
+    };
+    const primary = receiverMain ? defenderView(camera.aspect) : camera;
     if (flightSpeed) chargeAudio.fly(perspectiveSound(arrowTip, primary), flightSpeed);
     else chargeAudio.fly();
     if (contactSound) {
@@ -947,20 +963,21 @@ export function createView(container, insetFrame) {
       chargeAudio.contact(contactSound.surface, listener);
       if (contactSound.element !== 'ice' && contactSound.element !== 'normal') chargeAudio.strike(contactSound.element, listener);
     }
-    bow.root.visible = !receiverMain;
+    bow.root.visible = !receiverMain || watchingDraw;
     shooterAvatar.rival.visible = receiverMain;
+    shooterAvatar.rivalBow.visible = !watchingDraw;
     effects.faceCamera(primary);
     displacement.render(environment.scene, primary, effects.distort);
 
-    if (incoming && activeShot.viewMode === 'shared' && !insetFrame.hidden) {
+    if (activeShot?.viewMode === 'shared' && !insetFrame.hidden) {
       const width = insetFrame.clientWidth;
       const height = insetFrame.clientHeight;
       if (width && height) {
         const left = insetFrame.offsetLeft + insetFrame.clientLeft;
         const bottom = container.clientHeight - insetFrame.offsetTop - insetFrame.clientTop - height;
         insetViewport.set(left, bottom, width, height);
-        const secondary = receiveView(activeShot, shotTime, width / height);
-        bow.root.visible = false;
+        const secondary = defenderView(width / height);
+        bow.root.visible = watchingDraw;
         shooterAvatar.rival.visible = true;
         effects.faceCamera(secondary);
         insetDisplacement.render(environment.scene, secondary, effects.distort, insetViewport);

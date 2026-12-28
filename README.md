@@ -1,6 +1,6 @@
 # Arrowbound
 
-A two-player, turn-based 3D archery duel. Choose Dense Forest, Waterfall, or Mountains. Each archer starts with 100 health and six arrows. Both quivers refill when empty. A duel ends when an archer is knocked out or a player leaves.
+A two-player, turn-based 3D archery duel. Choose Dense Forest, Waterfall, or Mountains. Each archer starts with 150 health and six arrows. Both quivers refill when empty. A duel ends when an archer is knocked out or a player leaves.
 
 ## Run
 
