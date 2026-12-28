@@ -178,6 +178,10 @@ export function resolveShot(state, shot, positions) {
   const damage = Math.min(health[opponent], baseDamage);
   hitStreaks[player] = shot.element === 'normal' && damage > 0 ? hitStreaks[player] + 1 : 0;
   bestStreaks[player] = Math.max(bestStreaks[player], hitStreaks[player]);
+  if (usedPowers[player].length === POWER_LIMIT) {
+    usedPowers[player] = [];
+    bestStreaks[player] = 0;
+  }
   health[opponent] -= damage;
   remaining[player]--;
   const shots = state.shots + 1;

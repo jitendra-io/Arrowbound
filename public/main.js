@@ -98,7 +98,7 @@ function showUnlock(next) {
   const archer = next.last.player;
   if (mode === 'online' && archer !== player) return;
   const keys = Object.keys(arrows).filter(key =>
-    state.bestStreaks[archer] < arrows[key].unlockAt && arrowAvailable(next, archer, key)
+    state.bestStreaks[archer] < arrows[key].unlockAt && next.bestStreaks[archer] >= arrows[key].unlockAt
   );
   if (!keys.length) return;
   clearUnlock();
@@ -249,11 +249,10 @@ function render() {
     button.setAttribute('aria-pressed', key === element);
     button.classList.toggle('unlocking', unlockFlash?.archer === archer && unlockFlash.keys.includes(key));
     const used = visibleState.usedPowers[archer].includes(key);
-    const capped = key !== 'normal' && visibleState.usedPowers[archer].length >= POWER_LIMIT;
     const locked = visibleState.bestStreaks[archer] < arrow.unlockAt;
-    const caption = key === 'normal' ? '10 HP headshot' : used ? 'Used' : capped ? 'Limit reached' : locked ? arrow.unlockAt + '-hit streak' : 'Unlocked';
+    const caption = key === 'normal' ? '10 HP headshot' : used ? 'Used' : locked ? arrow.unlockAt + '-hit streak' : 'Unlocked';
     button.querySelector('small').textContent = caption;
-    button.title = locked ? 'Unlock with ' + arrow.unlockAt + ' consecutive Normal hits' : used ? 'Already used in this match' : capped ? 'Two elemental arrows already used' : arrow.description + ' [' + (index + 1) + ']';
+    button.title = locked ? 'Unlock with ' + arrow.unlockAt + ' consecutive Normal hits' : used ? 'Available to earn again after your second elemental shot' : arrow.description + ' [' + (index + 1) + ']';
   }
   byId('players').innerHTML = visibleState.health.map((hp, index) => {
     const active = mode !== 'lobby' && !state.finished && state.turn === index;
@@ -517,7 +516,7 @@ byId('exit').addEventListener('click', exitMatch);
 byId('shoot').addEventListener('click', release);
 power.addEventListener('input', updateAim);
 byId('help').addEventListener('click', () => {
-  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 150 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Consecutive Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot ends the streak. Earned unlocks stay available for the match. You can fire up to two different elemental arrows, once each.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
+  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 150 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Consecutive Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot ends the streak. You can fire up to two different unlocked elemental arrows. After your second elemental shot, earn them again with a fresh streak of Normal hits.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
   byId('close-help').addEventListener('click', () => dialog.close());
 });
 
