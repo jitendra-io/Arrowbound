@@ -372,10 +372,13 @@ function makeOpponent(world) {
   const dark = 0x192d32;
   const leather = 0x644739;
   mesh(armor, crownGeo, dark, ...archerBody.torso.center, ...archerBody.torso.radii);
-  mesh(armor, crownGeo, 0x253d40, ...archerBody.head.center, ...archerBody.head.radii);
-  mesh(armor, crownGeo, 0x101e25, 0.09, 4.02, 0.3, 0.39, 0.32, 0.19);
+  const head = new T.Group();
+  head.position.fromArray(archerBody.head.center);
+  armor.add(head);
+  mesh(head, crownGeo, 0x253d40, 0, 0, 0, ...archerBody.head.radii);
+  mesh(head, crownGeo, 0x101e25, 0.03, -0.03, 0.29, 0.39, 0.32, 0.19);
   for (const side of [-1, 1]) {
-    const visor = mesh(armor, blockGeo, 0xa8e2cd, 0.09 + side * 0.155, 4.05, 0.476, 0.19, 0.058, 0.027);
+    const visor = mesh(head, blockGeo, 0xa8e2cd, 0.03 + side * 0.155, 0, 0.466, 0.19, 0.058, 0.027);
     visor.rotation.z = side * 0.12;
   }
   const limbs = archerBody.limbs.map(([from, to, width, glove]) => limb(armor, from, to, width, glove ? leather : dark));
@@ -392,12 +395,58 @@ function makeOpponent(world) {
   rivalBow.position.set(0.56, 3.14, 0.45);
   rivalBow.rotation.z = -0.45;
   rivalBow.scale.setScalar(0.82);
-  return { rival, armor, sash, stuckArrows, limbs, boots, rivalBow, previousX: null, stride: 0, speed: 0 };
+  return { rival, armor, head, sash, stuckArrows, limbs, boots, rivalBow, previousX: null, stride: 0, speed: 0 };
 }
 
 const stepStart = new T.Vector3();
 const stepEnd = new T.Vector3();
 const stepAxis = new T.Vector3();
+const jointPoint = new T.Vector3();
+const bend = new T.Vector3();
+const restShoulders = [new T.Vector3(-0.39, 3.12, 0), new T.Vector3(0.36, 3.1, 0)];
+const restHands = [new T.Vector3(-0.85, 2.45, 0.4), new T.Vector3(0.62, 2.92, 0.47)];
+const drawGrip = new T.Vector3();
+const drawHand = new T.Vector3();
+
+function placeLimb(segment, start, end) {
+  segment.position.copy(start).lerp(end, 0.5);
+  stepAxis.subVectors(end, start);
+  segment.scale.y = stepAxis.length() + 0.06;
+  segment.quaternion.setFromUnitVectors(T.Object3D.DEFAULT_UP, stepAxis.normalize());
+}
+
+function poseArms(avatar, time, bowGrip, stringHand, flinch = 0) {
+  const { armor, limbs, head, speed, rivalBow } = avatar;
+  const sway = Math.sin(time * 2.2) * 0.035;
+  const guard = Math.min(1, Math.abs(speed) / 3);
+  for (let side = 0; side < 2; side++) {
+    const shoulder = restShoulders[side];
+    const target = side ? stringHand : bowGrip;
+    if (target) armor.worldToLocal(stepEnd.copy(target));
+    else {
+      stepEnd.copy(restHands[side]);
+      stepEnd.x += speed * -0.045 + (side ? 1 : -1) * guard * 0.16;
+      stepEnd.y += sway + guard * 0.24 + flinch * (side ? 0.38 : 0.92);
+      stepEnd.z += flinch * 0.42;
+    }
+    // Keep the elbow off the shoulder-to-hand axis so the two segments bend together.
+    bend.subVectors(stepEnd, shoulder);
+    const length = bend.length();
+    bend.normalize();
+    jointPoint.set(side ? 0.60 : -0.46, -1, -0.24);
+    jointPoint.addScaledVector(bend, -jointPoint.dot(bend)).normalize();
+    jointPoint.multiplyScalar(Math.sqrt(Math.max(0.04, 0.63 ** 2 - (length * 0.5) ** 2)));
+    jointPoint.addScaledVector(bend, length * 0.5).add(shoulder);
+    placeLimb(limbs[side * 2], shoulder, jointPoint);
+    placeLimb(limbs[side * 2 + 1], jointPoint, stepEnd);
+    if (side && !bowGrip) {
+      rivalBow.position.copy(stepEnd);
+      rivalBow.rotation.set(0.12 + guard * 0.25, sway * 2, -0.45 + speed * 0.045);
+    }
+  }
+  head.rotation.set(bowGrip ? -0.08 : flinch * 0.34, bowGrip ? 0.12 : -speed * 0.055, sway - flinch * 0.23);
+}
+
 function sidestep(avatar, seconds, directionScale) {
   const x = avatar.rival.position.x;
   const speed = avatar.previousX === null ? 0 : T.MathUtils.clamp((x - avatar.previousX) / seconds, -8, 8);
@@ -410,8 +459,9 @@ function sidestep(avatar, seconds, directionScale) {
   for (let side = 0; side < 2; side++) {
     const thigh = 4 + side * 2;
     const phase = avatar.stride + side * Math.PI;
-    const step = Math.cos(phase) * 0.36 * motion * Math.sign(avatar.speed);
-    const lift = Math.max(0, Math.sin(phase)) * 0.22 * motion;
+    const swing = Math.max(0, Math.sin(phase));
+    const step = Math.cos(phase) * 0.43 * motion * Math.sign(avatar.speed);
+    const lift = swing * swing * 0.24 * motion;
     for (let joint = 0; joint < 2; joint++) {
       const [from, to] = archerBody.limbs[thigh + joint];
       stepStart.fromArray(from);
@@ -419,11 +469,7 @@ function sidestep(avatar, seconds, directionScale) {
       if (joint) { stepStart.x += step * 0.54; stepStart.y += lift * 0.62; }
       stepEnd.x += step * (joint ? 1 : 0.54);
       stepEnd.y += lift * (joint ? 1 : 0.62);
-      const segment = avatar.limbs[thigh + joint];
-      segment.position.copy(stepStart).lerp(stepEnd, 0.5);
-      stepAxis.subVectors(stepEnd, stepStart);
-      segment.scale.y = stepAxis.length();
-      segment.quaternion.setFromUnitVectors(T.Object3D.DEFAULT_UP, stepAxis.normalize());
+      placeLimb(avatar.limbs[thigh + joint], stepStart, stepEnd);
     }
     avatar.boots[side].position.x = archerBody.limbs[thigh + 1][1][0] + step;
     avatar.boots[side].position.y = (side ? 0.18 : 0.19) + lift;
@@ -812,6 +858,7 @@ export function createView(container, insetFrame) {
     let shotTime = 0;
     let flightSpeed = 0;
     let contactSound;
+    let impactFlinch = 0;
     positionArchers();
     if (!animation) {
       poseBow(previewShot, 0, 0, 0, 0);
@@ -928,6 +975,7 @@ export function createView(container, insetFrame) {
           const response = (1 - Math.exp(-life * 36)) * Math.exp(-life * 7);
           const strength = (0.16 + Math.min(shot.damage, 24) * 0.008) * (lowMotion.matches ? 0.55 : 1);
           const flinch = response * strength;
+          impactFlinch = flinch * 3;
           rival.armor.rotation.z -= contactDirection.x * flinch;
           rival.armor.rotation.x -= flinch * (shot.zone === 'head' ? 1.8 : 1.05);
           rival.armor.position.y -= flinch * (shot.zone === 'limb' ? 0.85 : 0.42);
@@ -956,6 +1004,20 @@ export function createView(container, insetFrame) {
       return incoming ? receiveView(activeShot, shotTime, aspect) : observerView();
     };
     const primary = receiverMain ? defenderView(camera.aspect) : camera;
+    poseArms(rival, now / 1000, null, null, impactFlinch);
+    if (watchingDraw) {
+      bow.grip(drawGrip);
+      bow.nock(drawHand);
+      drawHand.x -= 0.09;
+      if (shotTime >= 0) {
+        const release = T.MathUtils.smoothstep(shotTime, 0, 0.085);
+        drawHand.z += release * 0.58;
+        drawHand.y += release * 0.12;
+      }
+      poseArms(shooterAvatar, now / 1000, drawGrip, drawHand);
+    } else {
+      poseArms(shooterAvatar, now / 1000);
+    }
     if (flightSpeed) chargeAudio.fly(perspectiveSound(arrowTip, primary), flightSpeed);
     else chargeAudio.fly();
     if (contactSound) {

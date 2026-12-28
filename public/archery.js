@@ -157,7 +157,10 @@ export function makeFirstPersonBow(world) {
   function nock(out) {
     return root.localToWorld(out.copy(center));
   }
-  return { root, pose, nock };
+  return {
+    root, pose, nock,
+    grip(out) { return root.localToWorld(out.set(0, 0, 0)); }
+  };
 }
 
 function facetedBlade(parent, outline, palette, depth) {
