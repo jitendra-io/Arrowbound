@@ -46,9 +46,9 @@ export const archerBody = {
   ]
 };
 
-export function newMatch(arena) {
+export function newMatch(arena, unlimitedElements = false) {
   return {
-    arena, turn: 0, health: [MAX_HEALTH, MAX_HEALTH], remaining: [LIMIT, LIMIT],
+    arena, unlimitedElements, turn: 0, health: [MAX_HEALTH, MAX_HEALTH], remaining: [LIMIT, LIMIT],
     usedPowers: [[], []], normalHits: [0, 0],
     shots: 0, last: null, winner: null, finished: false
   };
@@ -57,7 +57,7 @@ export function newMatch(arena) {
 export function arrowAvailable(state, player, element) {
   if (!Object.hasOwn(arrows, element) || state.remaining[player] <= 0) return false;
   const used = state.usedPowers[player];
-  return element === 'normal' || (state.normalHits[player] >= arrows[element].unlockAt &&
+  return state.unlimitedElements || element === 'normal' || (state.normalHits[player] >= arrows[element].unlockAt &&
     used.length < POWER_LIMIT && !used.includes(element));
 }
 
@@ -171,7 +171,8 @@ export function resolveShot(state, shot, positions) {
   const { zone, force, depth } = attack(flight, ability, defenderX);
   const health = [...state.health];
   const remaining = [...state.remaining];
-  const usedPowers = state.usedPowers.map((used, index) => index === player && shot.element !== 'normal' ? [...used, shot.element] : used);
+  const usedPowers = state.usedPowers.map((used, index) =>
+    !state.unlimitedElements && index === player && shot.element !== 'normal' ? [...used, shot.element] : used);
   const normalHits = [...state.normalHits];
   const baseDamage = shot.element === 'normal' ? normalDamage[zone] : force + (depth === null ? 0 : ability.bonus);
   const damage = Math.min(health[opponent], baseDamage);

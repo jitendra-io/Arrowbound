@@ -86,7 +86,7 @@ sockets.on('connection', socket => {
     }
     if (!room && message.type === 'create' && Object.hasOwn(arenas, message.arena)) {
       const code = roomCode();
-      room = { code, players: [socket], names: [name], state: newMatch(message.arena), busy: false, positions: [0, 0], directions: [0, 0], lastMove: performance.now() };
+      room = { code, players: [socket], names: [name], state: newMatch(message.arena, message.unlimitedElements === true), busy: false, positions: [0, 0], directions: [0, 0], lastMove: performance.now() };
       rooms.set(code, room);
       send(socket, { type: 'room', code, player: 0 });
     } else if (!room && message.type === 'join') {

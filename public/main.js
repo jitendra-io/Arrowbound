@@ -95,6 +95,7 @@ function clearUnlock() {
 }
 
 function showUnlock(next) {
+  if (next.unlimitedElements) return;
   const archer = next.last.player;
   if (mode === 'online' && archer !== player) return;
   const keys = Object.keys(arrows).filter(key =>
@@ -240,7 +241,8 @@ function render() {
   const archer = loadoutPlayer();
   element = arrowAvailable(visibleState, archer, selectedElements[archer]) ? selectedElements[archer] : 'normal';
   byId('ability').textContent = arrows[element].description;
-  byId('power-remaining').textContent = (POWER_LIMIT - visibleState.usedPowers[archer].length) + ' power arrows left';
+  byId('power-remaining').textContent = visibleState.unlimitedElements ? 'Unlimited elemental arrows' : (POWER_LIMIT - visibleState.usedPowers[archer].length) + ' power arrows left';
+  byId('normal-hits').hidden = Boolean(visibleState.unlimitedElements);
   byId('normal-hits').textContent = 'Normal hits: ' + visibleState.normalHits[archer];
   for (const [index, { key, button }] of elementButtons.entries()) {
     const arrow = arrows[key];
@@ -249,7 +251,7 @@ function render() {
     button.setAttribute('aria-pressed', key === element);
     button.classList.toggle('unlocking', unlockFlash?.archer === archer && unlockFlash.keys.includes(key));
     const used = visibleState.usedPowers[archer].includes(key);
-    const locked = visibleState.normalHits[archer] < arrow.unlockAt;
+    const locked = !visibleState.unlimitedElements && visibleState.normalHits[archer] < arrow.unlockAt;
     const caption = key === 'normal' ? '10 HP headshot' : used ? 'Used' : locked ? arrow.unlockAt + ' Normal hits' : 'Unlocked';
     button.querySelector('small').textContent = caption;
     button.title = locked ? 'Unlock with ' + arrow.unlockAt + ' successful Normal hits' : used ? 'Available to earn again after your second elemental shot' : arrow.description + ' [' + (index + 1) + ']';
@@ -434,7 +436,7 @@ function showResults() {
 }
 
 function onlineMenu(message = '') {
-  showDialog('<span class="eyebrow">PRIVATE MATCH</span><h2>Play online</h2><p>Enter your name, then create a room or join with a friend’s code.</p><label class="name-field">Display name<input id="player-name" maxlength="' + NAME_LIMIT + '" autocomplete="nickname" required></label><button id="host" class="primary">Create room <span>↗</span></button><form id="join" class="join-row"><input id="room-input" aria-label="Room code" maxlength="5" minlength="5" pattern="[A-Za-z2-9]{5}" required placeholder="Room code"><button class="secondary">Join</button></form><p id="room-message" role="status"></p><button id="cancel-online" class="secondary">Cancel</button>');
+  showDialog('<span class="eyebrow">PRIVATE MATCH</span><h2>Play online</h2><p>Enter your name, then create a room or join with a friend’s code.</p><label class="name-field">Display name<input id="player-name" maxlength="' + NAME_LIMIT + '" autocomplete="nickname" required></label><fieldset class="room-options"><legend>Room settings</legend><label><input type="checkbox" id="unlimited-elements"> Unlimited elemental arrows</label><small>All arrows are available from the first turn for both players.</small></fieldset><button id="host" class="primary">Create room <span>↗</span></button><form id="join" class="join-row"><input id="room-input" aria-label="Room code" maxlength="5" minlength="5" pattern="[A-Za-z2-9]{5}" required placeholder="Room code"><button class="secondary">Join</button></form><p id="room-message" role="status"></p><button id="cancel-online" class="secondary">Cancel</button>');
   const nameInput = byId('player-name');
   nameInput.value = onlineName;
   nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
@@ -447,7 +449,9 @@ function onlineMenu(message = '') {
   }
   byId('room-message').textContent = message;
   byId('room-message').hidden = !message;
-  byId('host').addEventListener('click', () => enter({ type: 'create', arena: state.arena }));
+  byId('host').addEventListener('click', () => enter({
+    type: 'create', arena: state.arena, unlimitedElements: byId('unlimited-elements').checked
+  }));
   byId('join').addEventListener('submit', event => {
     event.preventDefault();
     enter({ type: 'join', code: byId('room-input').value.trim().toUpperCase() });

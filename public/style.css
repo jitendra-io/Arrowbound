@@ -130,3 +130,8 @@ dialog .primary,dialog .secondary{width:100%;margin-top:8px}
 @media(max-width:1000px){main{grid-template-columns:minmax(0,1fr) 268px;padding-inline:16px;gap:12px}.top{padding-inline:16px}.panel,.loadout{padding:13px}}
 @media(max-width:730px){main{grid-template-columns:1fr;padding:12px}.top{height:62px}.viewport{height:50vh;min-height:310px}aside{display:grid;grid-template-columns:1fr 1fr;gap:10px}.match-menu{grid-column:1/-1}.arena-title{left:15px}.wind{right:13px}.stage-footer{left:12px;right:12px}}
 @media(max-width:420px){.element{flex-direction:column;gap:0}.shot-controls{grid-template-columns:auto 1fr}.shot-controls button{grid-column:1/-1}.brand strong{font-size:16px}.tag{display:none}.panel{padding:9px}}
+
+.room-options{display:grid;gap:5px;border:1px solid #435243;border-radius:7px;padding:8px 10px;margin:0;font-size:12px}
+.room-options legend{padding:0 4px;font-size:11px}
+.room-options label{display:flex;align-items:center;gap:7px;font-weight:700}
+.room-options input{accent-color:#c5f18b}
