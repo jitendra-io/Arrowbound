@@ -1,5 +1,5 @@
 import * as T from './three.module.js';
-import { archerBody, DISTANCE, LAUNCH_HEIGHT, trajectory, crosswind, DRAW_SECONDS } from './rules.js';
+import { archerBody, DISTANCE, BACKSTOP, LAUNCH_HEIGHT, trajectory, wallContact, crosswind, DRAW_SECONDS } from './rules.js';
 import { makeChargeAudio, makeDisplacementPass, makeEffects } from './effects.js';
 import { makeArrow, makeFirstPersonBow } from './archery.js';
 import { makeGorge, makeWoodland } from './gorge.js';
@@ -477,9 +477,8 @@ function sidestep(avatar, seconds, directionScale) {
 }
 
 function makeWall(world, theme, distance) {
-  const width = 16.4;
-  const height = 4.8;
-  const front = new T.Vector3(0, height / 2, -distance - 1.9);
+  const { width, height, offset } = BACKSTOP;
+  const front = new T.Vector3(0, height / 2, -distance - offset);
   const color = new T.Color(themes[theme].rock);
   mesh(world, blockGeo, color.getHex(), 0, height / 2, front.z - 0.51, width, height, 0.99);
   for (let row = 0; row < 5; row++) {
@@ -771,18 +770,16 @@ export function createView(container, insetFrame) {
     if (animation?.shot.index !== shot.index) return;
     const { flight, visualFlight } = animation;
     const [, endY] = flight.at(flight.duration);
-    const wallTime = flight.timeAtDistance(-wall.front.z);
-    const [wallX, wallY] = flight.at(wallTime);
-    const hitsWall = flight.reachesTarget && Math.abs(wallX) <= wall.width * 0.5 && wallY >= 0 && wallY <= wall.height;
     let surface = 'air';
     let contactTime = flight.duration + 0.21;
     let groundHeight = 0;
+    const wallHit = wallContact(flight, distance);
     if (shot.depth !== null) {
       surface = 'archer';
       contactTime = flight.timeAtDistance(shot.depth);
-    } else if (hitsWall) {
+    } else if (wallHit) {
       surface = 'wall';
-      contactTime = wallTime;
+      contactTime = wallHit.time;
     } else if (shot.zone === 'splash') {
       surface = 'near';
       contactTime = flight.duration;

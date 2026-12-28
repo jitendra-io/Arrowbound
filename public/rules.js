@@ -5,17 +5,18 @@ export const arenas = {
 };
 
 export const arrows = {
-  fire: { name: 'Fire', color: '#fa8851', mark: '♨', description: 'Burns for 10 extra damage on a direct hit.', reach: 0, splash: 0, bonus: 10, unlockAt: 3 },
-  thunder: { name: 'Thunder', color: '#f6cb64', mark: 'ϟ', description: 'Adds 20 damage on a hit or arcs for 16 on a close miss.', reach: 0.78, splash: 16, bonus: 20, unlockAt: 4 },
-  storm: { name: 'Storm', color: '#bd9cff', mark: '↻', description: 'Adds 3 damage on a hit and ignores crosswind.', reach: 0, splash: 0, bonus: 3, unlockAt: 2 },
-  water: { name: 'Water', color: '#64d9e3', mark: '◇', description: 'Adds 6 damage on a hit and drops more slowly.', reach: 0, splash: 0, bonus: 6, unlockAt: 2 },
-  ice: { name: 'Ice', color: '#a2c9ff', mark: '❄', description: 'Adds 15 damage on a hit or deals 12 on a close miss.', reach: 1.12, splash: 12, bonus: 15, unlockAt: 3 },
+  fire: { name: 'Fire', color: '#fa8851', mark: '♨', description: 'Burns for 10 extra damage on a direct hit.', reach: 0, splash: 0, wallSplash: 9, bonus: 10, unlockAt: 3 },
+  thunder: { name: 'Thunder', color: '#f6cb64', mark: 'ϟ', description: 'Adds 20 damage on a hit or arcs for 16 on a close miss.', reach: 0.78, splash: 16, wallSplash: 16, bonus: 20, unlockAt: 4 },
+  storm: { name: 'Storm', color: '#bd9cff', mark: '↻', description: 'Adds 3 damage on a hit and ignores crosswind.', reach: 0, splash: 0, wallSplash: 5, bonus: 3, unlockAt: 2 },
+  water: { name: 'Water', color: '#64d9e3', mark: '◇', description: 'Adds 6 damage on a hit and drops more slowly.', reach: 0, splash: 0, wallSplash: 7, bonus: 6, unlockAt: 2 },
+  ice: { name: 'Ice', color: '#a2c9ff', mark: '❄', description: 'Adds 15 damage on a hit or deals 12 on a close miss.', reach: 1.12, splash: 12, wallSplash: 12, bonus: 15, unlockAt: 3 },
   normal: { name: 'Normal', color: '#dddec9', mark: '↗', description: 'Deals 10 HP on a headshot, 7 on a body hit, and 4 on a limb hit.', reach: 0, splash: 0, bonus: 0, unlockAt: 0 }
 };
 const normalDamage = { head: 10, body: 7, limb: 4, splash: 0, miss: 0 };
 
 export const DISTANCE = 46;
 export const DUEL_DISTANCES = [DISTANCE, 60, 75];
+export const BACKSTOP = { width: 16.4, height: 4.8, offset: 1.9 };
 export const LAUNCH_HEIGHT = 2.7;
 export const MAX_HEALTH = 150;
 export const LIMIT = 6;
@@ -125,6 +126,13 @@ function capsule([x, y, z], [ax, ay, az], [bx, by, bz], radius) {
   return (x - ax - factor * dx) ** 2 + (y - ay - factor * dy) ** 2 + (z - az - factor * dz) ** 2 <= radius ** 2;
 }
 
+export function wallContact(flight, distance) {
+  const time = flight.timeAtDistance(distance + BACKSTOP.offset);
+  if (!flight.reachesTarget || time > flight.floorTime) return null;
+  const [x, y] = flight.at(time);
+  return Math.abs(x) <= BACKSTOP.width / 2 && y >= 0 && y <= BACKSTOP.height ? { time, x, y } : null;
+}
+
 function attack(flight, ability, position, distance) {
   const maxDepth = Math.min(distance + 0.72, flight.at(flight.floorTime)[2]);
   for (let depth = distance - 0.78; depth <= maxDepth; depth += 0.048) {
@@ -138,6 +146,15 @@ function attack(flight, ability, position, distance) {
     if (archerBody.limbs.some(([from, to, radius]) => capsule(point, from, to, radius))) {
       return { zone: 'limb', force: 19, depth };
     }
+  }
+
+  const wall = ability.wallSplash && wallContact(flight, distance);
+  if (wall) {
+    const lateralGap = Math.max(0, Math.abs(wall.x - position) - 0.5);
+    const verticalGap = Math.max(0, Math.abs(wall.y - 2.4) - 1.4);
+    const proximity = 1 - Math.min(1, Math.hypot(lateralGap, verticalGap) / 5);
+    const force = Math.max(1, Math.round(ability.wallSplash * (0.25 + proximity * 0.75)));
+    return { zone: 'wallSplash', force, depth: null };
   }
 
   if (ability.splash && flight.reachesTarget) {

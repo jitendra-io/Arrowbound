@@ -368,7 +368,7 @@ function showImpact() {
   const callout = byId('shot-callout');
   callout.dataset.element = landedElement;
   const splash = landedElement === 'thunder' ? 'Lightning arc · ' : 'Frost burst · ';
-  const label = knockout ? 'Knockout · ' : { head: 'Headshot · ', body: 'Body hit · ', limb: 'Limb hit · ', splash }[zone];
+  const label = knockout ? 'Knockout · ' : { head: 'Headshot · ', body: 'Body hit · ', limb: 'Limb hit · ', wallSplash: 'Wall splash · ', splash }[zone];
   callout.textContent = damage ? label + '−' + damage + ' HP' : 'Miss';
   callout.hidden = false;
   showUnlock(pending);
@@ -525,7 +525,7 @@ byId('exit').addEventListener('click', exitMatch);
 byId('shoot').addEventListener('click', release);
 power.addEventListener('input', updateAim);
 byId('help').addEventListener('click', () => {
-  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 150 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Successful Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. Misses and elemental shots leave your hit count unchanged until your second elemental shot. You can fire up to two different unlocked elemental arrows. After your second elemental shot, earn them again with a new set of Normal hits.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
+  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 150 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Successful Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. Misses and elemental shots leave your hit count unchanged until your second elemental shot. You can fire up to two different unlocked elemental arrows. After your second elemental shot, earn them again with a new set of Normal hits. An elemental arrow that hits the wall deals splash damage, with stronger damage closer to the opponent.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
   byId('close-help').addEventListener('click', () => dialog.close());
 });
 
