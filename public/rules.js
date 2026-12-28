@@ -49,7 +49,7 @@ export const archerBody = {
 export function newMatch(arena) {
   return {
     arena, turn: 0, health: [MAX_HEALTH, MAX_HEALTH], remaining: [LIMIT, LIMIT],
-    usedPowers: [[], []], hitStreaks: [0, 0], bestStreaks: [0, 0],
+    usedPowers: [[], []], normalHits: [0, 0],
     shots: 0, last: null, winner: null, finished: false
   };
 }
@@ -57,7 +57,7 @@ export function newMatch(arena) {
 export function arrowAvailable(state, player, element) {
   if (!Object.hasOwn(arrows, element) || state.remaining[player] <= 0) return false;
   const used = state.usedPowers[player];
-  return element === 'normal' || (state.bestStreaks[player] >= arrows[element].unlockAt &&
+  return element === 'normal' || (state.normalHits[player] >= arrows[element].unlockAt &&
     used.length < POWER_LIMIT && !used.includes(element));
 }
 
@@ -172,15 +172,13 @@ export function resolveShot(state, shot, positions) {
   const health = [...state.health];
   const remaining = [...state.remaining];
   const usedPowers = state.usedPowers.map((used, index) => index === player && shot.element !== 'normal' ? [...used, shot.element] : used);
-  const hitStreaks = [...state.hitStreaks];
-  const bestStreaks = [...state.bestStreaks];
+  const normalHits = [...state.normalHits];
   const baseDamage = shot.element === 'normal' ? normalDamage[zone] : force + (depth === null ? 0 : ability.bonus);
   const damage = Math.min(health[opponent], baseDamage);
-  hitStreaks[player] = shot.element === 'normal' && damage > 0 ? hitStreaks[player] + 1 : 0;
-  bestStreaks[player] = Math.max(bestStreaks[player], hitStreaks[player]);
+  if (shot.element === 'normal' && damage > 0) normalHits[player]++;
   if (usedPowers[player].length === POWER_LIMIT) {
     usedPowers[player] = [];
-    bestStreaks[player] = 0;
+    normalHits[player] = 0;
   }
   health[opponent] -= damage;
   remaining[player]--;
@@ -188,7 +186,7 @@ export function resolveShot(state, shot, positions) {
   const knockout = health[opponent] === 0;
   if (!knockout && remaining.every(count => count === 0)) remaining.fill(LIMIT);
   return {
-    ...state, health, remaining, usedPowers, hitStreaks, bestStreaks, shots, finished: knockout,
+    ...state, health, remaining, usedPowers, normalHits, shots, finished: knockout,
     winner: knockout ? player : null,
     turn: knockout ? player : opponent,
     last: { ...shot, damage, zone, depth, knockout, defenderX }

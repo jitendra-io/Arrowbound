@@ -98,7 +98,7 @@ function showUnlock(next) {
   const archer = next.last.player;
   if (mode === 'online' && archer !== player) return;
   const keys = Object.keys(arrows).filter(key =>
-    state.bestStreaks[archer] < arrows[key].unlockAt && next.bestStreaks[archer] >= arrows[key].unlockAt
+    state.normalHits[archer] < arrows[key].unlockAt && next.normalHits[archer] >= arrows[key].unlockAt
   );
   if (!keys.length) return;
   clearUnlock();
@@ -108,7 +108,7 @@ function showUnlock(next) {
   }
   unlockNotice.style.setProperty('--unlock-color', arrows[keys[0]].color);
   byId('unlock-names').textContent = keys.map(key => arrows[key].name).join(' and ') + ' unlocked';
-  byId('unlock-player').textContent = (mode === 'local' ? 'Player ' + (archer + 1) + ' · ' : '') + next.hitStreaks[archer] + ' Normal hits in a row';
+  byId('unlock-player').textContent = (mode === 'local' ? 'Player ' + (archer + 1) + ' · ' : '') + next.normalHits[archer] + ' Normal hits';
   unlockNotice.hidden = false;
   unlockTimer = setTimeout(clearUnlock, 2350);
 }
@@ -241,7 +241,7 @@ function render() {
   element = arrowAvailable(visibleState, archer, selectedElements[archer]) ? selectedElements[archer] : 'normal';
   byId('ability').textContent = arrows[element].description;
   byId('power-remaining').textContent = (POWER_LIMIT - visibleState.usedPowers[archer].length) + ' power arrows left';
-  byId('normal-streak').textContent = 'Normal streak: ' + visibleState.hitStreaks[archer];
+  byId('normal-hits').textContent = 'Normal hits: ' + visibleState.normalHits[archer];
   for (const [index, { key, button }] of elementButtons.entries()) {
     const arrow = arrows[key];
     const available = arrowAvailable(visibleState, archer, key);
@@ -249,10 +249,10 @@ function render() {
     button.setAttribute('aria-pressed', key === element);
     button.classList.toggle('unlocking', unlockFlash?.archer === archer && unlockFlash.keys.includes(key));
     const used = visibleState.usedPowers[archer].includes(key);
-    const locked = visibleState.bestStreaks[archer] < arrow.unlockAt;
-    const caption = key === 'normal' ? '10 HP headshot' : used ? 'Used' : locked ? arrow.unlockAt + '-hit streak' : 'Unlocked';
+    const locked = visibleState.normalHits[archer] < arrow.unlockAt;
+    const caption = key === 'normal' ? '10 HP headshot' : used ? 'Used' : locked ? arrow.unlockAt + ' Normal hits' : 'Unlocked';
     button.querySelector('small').textContent = caption;
-    button.title = locked ? 'Unlock with ' + arrow.unlockAt + ' consecutive Normal hits' : used ? 'Available to earn again after your second elemental shot' : arrow.description + ' [' + (index + 1) + ']';
+    button.title = locked ? 'Unlock with ' + arrow.unlockAt + ' successful Normal hits' : used ? 'Available to earn again after your second elemental shot' : arrow.description + ' [' + (index + 1) + ']';
   }
   byId('players').innerHTML = visibleState.health.map((hp, index) => {
     const active = mode !== 'lobby' && !state.finished && state.turn === index;
@@ -516,7 +516,7 @@ byId('exit').addEventListener('click', exitMatch);
 byId('shoot').addEventListener('click', release);
 power.addEventListener('input', updateAim);
 byId('help').addEventListener('click', () => {
-  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 150 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Consecutive Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot ends the streak. You can fire up to two different unlocked elemental arrows. After your second elemental shot, earn them again with a fresh streak of Normal hits.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
+  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 150 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Successful Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. Misses and elemental shots leave your hit count unchanged until your second elemental shot. You can fire up to two different unlocked elemental arrows. After your second elemental shot, earn them again with a new set of Normal hits.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
   byId('close-help').addEventListener('click', () => dialog.close());
 });
 

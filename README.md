@@ -16,9 +16,9 @@ Open [localhost:3000](http://localhost:3000) in a browser with WebGL.
 
 Move your pointer or drag on the arena to aim. Adjust power using the slider. Use the arrow keys to fine-tune aim, keys 1–5 to select an element, and Space to shoot. Aim above the target to account for drop and lead into the crosswind.
 
-Aim directly at the opposing archer. Normal hits deal 10 HP to the head, 7 to the body, and 4 to a limb. Each player's consecutive Normal-hit streak unlocks Storm and Water at 2 hits, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot resets the current streak. Earned unlocks stay available until you fire your second elemental shot.
+Aim directly at the opposing archer. Normal hits deal 10 HP to the head, 7 to the body, and 4 to a limb. Each player's Normal-hit count unlocks Storm and Water at 2 hits, Ice and Fire at 3, and Thunder at 4. Misses and elemental shots leave your hit count unchanged until your second elemental shot. Earned unlocks stay available until you fire your second elemental shot.
 
-Normal arrows are available in every quiver. Each player may fire two different unlocked elemental arrows before starting a fresh streak to earn them again. Direct-hit damage ranks Thunder, Ice, Fire, Water, Storm, and Normal.
+Normal arrows are available in every quiver. Each player may fire two different unlocked elemental arrows before counting Normal hits from zero to earn them again. Direct-hit damage ranks Thunder, Ice, Fire, Water, Storm, and Normal.
 
 Hold the left or right arrow key while defending, or hold an on-screen dodge button. Online, A/D also moves you. In local play, Player 1 uses A/D and Player 2 uses J/L. Both players can move during an incoming shot, and each faces the arena from their own end.
 
