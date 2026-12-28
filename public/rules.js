@@ -182,11 +182,11 @@ export function resolveShot(state, shot, positions) {
   remaining[player]--;
   const shots = state.shots + 1;
   const knockout = health[opponent] === 0;
-  const finished = knockout || shots === LIMIT * 2;
-  const winner = finished && health[0] !== health[1] ? Number(health[1] > health[0]) : null;
+  if (!knockout && remaining.every(count => count === 0)) remaining.fill(LIMIT);
   return {
-    ...state, health, remaining, usedPowers, hitStreaks, bestStreaks, shots, finished, winner,
-    turn: finished ? player : opponent,
+    ...state, health, remaining, usedPowers, hitStreaks, bestStreaks, shots, finished: knockout,
+    winner: knockout ? player : null,
+    turn: knockout ? player : opponent,
     last: { ...shot, damage, zone, depth, knockout, defenderX }
   };
 }

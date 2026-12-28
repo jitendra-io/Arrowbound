@@ -378,9 +378,11 @@ function makeOpponent(world) {
     const visor = mesh(armor, blockGeo, 0xa8e2cd, 0.09 + side * 0.155, 4.05, 0.476, 0.19, 0.058, 0.027);
     visor.rotation.z = side * 0.12;
   }
-  for (const [from, to, width, glove] of archerBody.limbs) limb(armor, from, to, width, glove ? leather : dark);
-  mesh(armor, crownGeo, dark, -0.53, 0.19, 0.49, 0.25, 0.19, 0.47);
-  mesh(armor, crownGeo, dark, 0.59, 0.18, -0.14, 0.25, 0.18, 0.43);
+  const limbs = archerBody.limbs.map(([from, to, width, glove]) => limb(armor, from, to, width, glove ? leather : dark));
+  const boots = [
+    mesh(armor, crownGeo, dark, -0.53, 0.19, 0.49, 0.25, 0.19, 0.47),
+    mesh(armor, crownGeo, dark, 0.59, 0.18, -0.14, 0.25, 0.18, 0.43)
+  ];
   const sash = limb(armor, [0.30, 3.15, 0.29], [-0.27, 2.19, 0.25], 0.097, 0xa96648);
   sash.material = sash.material.clone();
   const stuckArrows = [new T.Group(), new T.Group()];
@@ -390,7 +392,42 @@ function makeOpponent(world) {
   rivalBow.position.set(0.56, 3.14, 0.45);
   rivalBow.rotation.z = -0.45;
   rivalBow.scale.setScalar(0.82);
-  return { rival, armor, sash, stuckArrows };
+  return { rival, armor, sash, stuckArrows, limbs, boots, previousX: null, stride: 0, speed: 0 };
+}
+
+const stepStart = new T.Vector3();
+const stepEnd = new T.Vector3();
+const stepAxis = new T.Vector3();
+function sidestep(avatar, seconds, directionScale) {
+  const x = avatar.rival.position.x;
+  const speed = avatar.previousX === null ? 0 : T.MathUtils.clamp((x - avatar.previousX) / seconds, -8, 8);
+  avatar.previousX = x;
+  avatar.speed = T.MathUtils.damp(avatar.speed, speed, 14, seconds);
+  avatar.stride += Math.abs(avatar.speed) * seconds * 4.9;
+  const motion = Math.min(Math.abs(avatar.speed) / 3, 1) * directionScale;
+  avatar.armor.rotation.z -= avatar.speed * 0.025 * directionScale;
+  avatar.armor.position.y += Math.abs(Math.sin(avatar.stride)) * 0.065 * motion;
+  for (let side = 0; side < 2; side++) {
+    const thigh = 4 + side * 2;
+    const phase = avatar.stride + side * Math.PI;
+    const step = Math.cos(phase) * 0.36 * motion * Math.sign(avatar.speed);
+    const lift = Math.max(0, Math.sin(phase)) * 0.22 * motion;
+    for (let joint = 0; joint < 2; joint++) {
+      const [from, to] = archerBody.limbs[thigh + joint];
+      stepStart.fromArray(from);
+      stepEnd.fromArray(to);
+      if (joint) { stepStart.x += step * 0.54; stepStart.y += lift * 0.62; }
+      stepEnd.x += step * (joint ? 1 : 0.54);
+      stepEnd.y += lift * (joint ? 1 : 0.62);
+      const segment = avatar.limbs[thigh + joint];
+      segment.position.copy(stepStart).lerp(stepEnd, 0.5);
+      stepAxis.subVectors(stepEnd, stepStart);
+      segment.scale.y = stepAxis.length();
+      segment.quaternion.setFromUnitVectors(T.Object3D.DEFAULT_UP, stepAxis.normalize());
+    }
+    avatar.boots[side].position.x = archerBody.limbs[thigh + 1][1][0] + step;
+    avatar.boots[side].position.y = (side ? 0.18 : 0.19) + lift;
+  }
 }
 
 function makeWall(world, theme) {
@@ -544,6 +581,8 @@ export function createView(container, insetFrame) {
     currentPlayer = player;
     observing = observer;
     defeated = knockout;
+    rival.previousX = shooterAvatar.previousX = null;
+    rival.speed = shooterAvatar.speed = 0;
     const opponent = 1 - player;
     environment.world.rotation.y = player * Math.PI;
     environment.world.position.z = player ? -DISTANCE : 0;
@@ -613,8 +652,6 @@ export function createView(container, insetFrame) {
   const nextTip = new T.Vector3();
   const impactPoint = new T.Vector3();
   const contactDirection = new T.Vector3();
-  const localPoint = new T.Vector3();
-  const stuck = new T.Vector3();
   const soundOffset = new T.Vector3();
   const soundRight = new T.Vector3();
   const receiveFocus = new T.Vector3();
@@ -743,8 +780,11 @@ export function createView(container, insetFrame) {
     return receivingCamera;
   }
 
+  let previousFrame = 0;
   renderer.setAnimationLoop(now => {
     if (!environment) return;
+    const seconds = T.MathUtils.clamp((now - previousFrame) / 1000, 0.001, 0.05);
+    previousFrame = now;
     environment.gorge?.update(now);
     if (environment.clock && !lowMotion.matches) environment.clock.value = now / 1000;
     effects.resetFrame();
@@ -752,6 +792,10 @@ export function createView(container, insetFrame) {
     arrow.animate(now);
     rival.armor.rotation.z = defeated ? -1.20 : Math.sin(now / 460) * 0.016;
     rival.armor.position.y = defeated ? -0.07 : Math.sin(now / 370) * 0.025;
+    rival.armor.position.z = defeated ? -0.35 : 0;
+    rival.armor.rotation.x = defeated ? -0.23 : 0;
+    shooterAvatar.armor.rotation.z = 0;
+    shooterAvatar.armor.position.y = 0;
     camera.position.set(positions[currentPlayer], cameraHome.y, cameraHome.z);
     const activeShot = animation;
     let shotTime = 0;
@@ -842,6 +886,10 @@ export function createView(container, insetFrame) {
               const parent = surface === 'archer' ? rival.stuckArrows[shot.opponent] : ends[shot.opponent].root;
               parent.add(lodged);
               animation.lodged = lodged;
+              const contactPoint = impactPoint.clone();
+              if (surface === 'ground') contactPoint.y = groundHeight + 0.025;
+              animation.lodgePoint = parent.worldToLocal(contactPoint.clone());
+              animation.lodgeAxis = parent.worldToLocal(contactPoint.add(contactDirection)).sub(animation.lodgePoint).normalize();
               landed.push(lodged);
             }
           }
@@ -851,11 +899,9 @@ export function createView(container, insetFrame) {
           const lodged = animation.lodged;
           const settling = 1 - Math.exp(-life * 11);
           const pulse = lowMotion.matches ? 0 : Math.sin(life * 75) * Math.exp(-life * 11);
-          stuck.copy(impactPoint).addScaledVector(contactDirection, 0.13 * settling);
-          if (surface === 'ground') stuck.y = groundHeight + 0.025;
-          lodged.position.copy(lodged.parent.worldToLocal(localPoint.copy(stuck)));
-          const kick = surface === 'wall' ? 0.22 : 0.12;
-          lodged.quaternion.setFromUnitVectors(T.Object3D.DEFAULT_UP, contactDirection);
+          lodged.position.copy(animation.lodgePoint).addScaledVector(animation.lodgeAxis, (surface === 'wall' ? 0.07 : 0.16) * settling);
+          const kick = (surface === 'wall' ? 0.21 : 0.12) * shot.power / 100;
+          lodged.quaternion.setFromUnitVectors(T.Object3D.DEFAULT_UP, animation.lodgeAxis);
           lodged.rotateX(pulse * kick);
           lodged.rotateZ(pulse * kick * 0.42);
           lodged.rotateY(contactTime * (8.5 + shot.power * 0.035));
@@ -865,10 +911,16 @@ export function createView(container, insetFrame) {
           const collapse = T.MathUtils.smoothstep(life, 0.08, 0.84);
           rival.armor.rotation.z = -1.20 * collapse;
           rival.armor.position.y = -0.07 * collapse;
+          rival.armor.rotation.x = -0.23 * collapse;
+          rival.armor.position.z = -0.35 * collapse;
         } else if (shot.damage) {
-          const flinch = Math.sin(Math.min(1, life * 3.6) * Math.PI) * 0.23;
-          rival.armor.rotation.z += flinch;
-          rival.armor.position.y -= flinch * 0.72;
+          const response = (1 - Math.exp(-life * 36)) * Math.exp(-life * 7);
+          const strength = (0.16 + Math.min(shot.damage, 24) * 0.008) * (lowMotion.matches ? 0.55 : 1);
+          const flinch = response * strength;
+          rival.armor.rotation.z -= contactDirection.x * flinch;
+          rival.armor.rotation.x -= flinch * (shot.zone === 'head' ? 1.8 : 1.05);
+          rival.armor.position.y -= flinch * (shot.zone === 'limb' ? 0.85 : 0.42);
+          rival.armor.position.z -= flinch * 0.9;
         }
         if (!lowMotion.matches && surface !== 'air') {
           const shake = Math.sin(Math.min(1, life * 23) * Math.PI / 2) * Math.exp(-life * 9) * (surface === 'archer' ? 0.21 : 0.135);
@@ -881,6 +933,8 @@ export function createView(container, insetFrame) {
     const freeze = direct && shotTime >= activeShot.contactTime ? 1 - T.MathUtils.smoothstep(shotTime - activeShot.contactTime, 0.04, 0.27) : 0;
     const defender = T.MathUtils.lerp(-positions[1 - currentPlayer], direct ? activeShot.shot.defenderX : 0, freeze);
     positionArchers(shotTime < 0 && activeShot ? activeShot.shot.originX : positions[currentPlayer], defender);
+    sidestep(rival, seconds, lowMotion.matches || defeated ? 0 : 1 - freeze);
+    sidestep(shooterAvatar, seconds, lowMotion.matches ? 0 : 1);
     camera.lookAt(cameraCenter);
     camera.updateMatrixWorld();
     const incoming = Boolean(activeShot?.released && shotTime >= 0);

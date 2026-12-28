@@ -233,9 +233,9 @@ function render() {
   byId('arena-name').textContent = arena.name;
   const perspective = mode === 'online' ? player : state.turn;
   byId('zone').textContent = (arena.subtitle + (mode === 'lobby' ? '' : perspective === 0 ? ' · NORTH END' : ' · SOUTH END')).toUpperCase();
-  const wind = crosswind(state.arena, shot?.index ?? Math.min(state.shots, 11));
+  const wind = crosswind(state.arena, shot?.index ?? state.shots);
   byId('wind').textContent = (wind > 0 ? '→ ' : '← ') + Math.abs(wind).toFixed(1) + ' m/s²';
-  byId('round').textContent = 'ROUND ' + Math.min(LIMIT, Math.floor(state.shots / 2) + 1) + ' / ' + LIMIT;
+  byId('round').textContent = 'ROUND ' + (Math.floor(state.shots / 2) + 1);
   const visibleState = impactLanded && pending ? pending : state;
   const archer = loadoutPlayer();
   element = arrowAvailable(visibleState, archer, selectedElements[archer]) ? selectedElements[archer] : 'normal';
@@ -267,7 +267,7 @@ function render() {
     button.disabled = mode !== 'lobby';
   }
   let status = 'Ready to duel';
-  let tip = 'Two players · Six arrows each';
+  let tip = 'Two players · Six arrows per quiver';
   if (mode !== 'lobby') {
     if (state.finished) status = state.winner === null ? 'Draw' : playerName(state.winner) + ' wins';
     else if (busy) status = drawing ? (incoming ? 'Opponent drawing bow' : 'Drawing bow') : incoming ? 'Incoming arrow' : 'Arrow released';
@@ -515,7 +515,7 @@ byId('exit').addEventListener('click', exitMatch);
 byId('shoot').addEventListener('click', release);
 power.addEventListener('input', updateAim);
 byId('help').addEventListener('click', () => {
-  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 100 health and six shots. A knockout wins immediately. If both archers run out of arrows, the player with more health wins.</p><p>Consecutive Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot ends the streak. Earned unlocks stay available for the match. You can fire up to two different elemental arrows, once each.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
+  showDialog('<span class="eyebrow">FIELD GUIDE</span><h2>How to play</h2><p>You start with 100 health and six arrows. Both quivers refill when empty. The duel ends when an archer is knocked out or a player leaves.</p><p>Consecutive Normal hits unlock Storm and Water at 2, Ice and Fire at 3, and Thunder at 4. A miss or elemental shot ends the streak. Earned unlocks stay available for the match. You can fire up to two different elemental arrows, once each.</p><p>Move with A / D to dodge. In local play, Player 1 uses A / D and Player 2 uses J / L. Aim with the pointer or arrow keys, press 1–5 for an element or 6 for Normal, and press Space to shoot.</p><button class="primary" id="close-help">Back to the arena</button>');
   byId('close-help').addEventListener('click', () => dialog.close());
 });
 
