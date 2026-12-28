@@ -9,7 +9,7 @@ npm install
 npm start
 ```
 
-Open [localhost:3000](http://localhost:3000) in a browser with WebGL.
+Open [arrowbound.upperstore.dev] in a browser with WebGL.
 
 - **Local duel** lets two players take turns on one device.
 - **Play online** asks each player for a display name and uses a private five-character room code. Both players must open the same server address. For a LAN match, the second device opens your computer’s LAN address with port 3000. For internet play, deploy the Node server on a host that supports WebSockets.
