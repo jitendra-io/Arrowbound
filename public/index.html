@@ -55,7 +55,14 @@
         <div id="arenas"></div>
       </section>
       <section class="panel match-menu">
-        <div id="lobby-actions"><button id="local" class="primary">Start local duel <span>↗</span></button><button id="online" class="secondary">Play online <span>◎</span></button></div>
+        <div id="lobby-actions">
+          <fieldset class="room-options">
+            <legend>Local duel settings</legend>
+            <label><input type="checkbox" id="local-unlimited-elements"> Unlimited elemental arrows</label>
+          </fieldset>
+          <button id="local" class="primary">Start local duel <span>↗</span></button>
+          <button id="online" class="secondary">Play online <span>◎</span></button>
+        </div>
         <button id="exit" class="secondary" hidden>Leave duel <span>↗</span></button>
       </section>
     </aside>

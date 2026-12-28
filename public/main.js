@@ -297,11 +297,12 @@ function showTurn() {
 }
 
 function startLocal() {
+  const unlimitedElements = mode === 'local' ? state.unlimitedElements : byId('local-unlimited-elements').checked;
   clearUnlock();
   view?.enableSound();
   dialog.close();
   mode = 'local';
-  state = newMatch(state.arena);
+  state = newMatch(state.arena, unlimitedElements);
   selectedElements.fill('normal');
   resetMovement();
   showTurn();
