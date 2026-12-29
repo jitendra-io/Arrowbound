@@ -1,3 +1,4 @@
+import { addGrove } from './grove.js';
 import { outfit } from './characters.js';
 import * as T from './three.module.js';
 import { archerBody, DISTANCE, BACKSTOP, LAUNCH_HEIGHT, trajectory, wallContact, crosswind, DRAW_SECONDS } from './rules.js';
@@ -6,7 +7,7 @@ import { makeArrow, makeFirstPersonBow } from './archery.js';
 import { makeGorge, makeWoodland } from './gorge.js';
 
 const themes = {
-  forest: { sky: 0x9aa886, fog: 0x7d987d, ground: 0x526348, path: 0x8a805c, rock: 0x59665a, leaves: [0x263f2c, 0x395639, 0x516741, 0x64794c], sun: 0xffdf9e },
+  forest: { sky: 0x9aa886, fog: 0x889975, ground: 0x304420, path: 0x996e46, rock: 0x59665a, leaves: [0x263f2c, 0x395639, 0x516741, 0x64794c], sun: 0xffdf9e },
   waterfall: { sky: 0x9eb9bc, fog: 0x83a6a2, ground: 0x526759, path: 0x89948a, rock: 0x596e71, leaves: [0x244842, 0x3c6353, 0x59816a, 0x79987d], sun: 0xffe4b7 },
   mountains: { sky: 0x9aaac1, fog: 0xa0adbe, ground: 0x809397, path: 0x9b9f98, rock: 0x556278, leaves: [0x334e51, 0x426065, 0x5f797e, 0x71878b], sun: 0xffd0a0 }
 };
@@ -62,6 +63,11 @@ function groundMaterial(alpine) {
         float patches = gritNoise(groundPoint * 1.2 + vec2(22.4,9.7));
         float pebbles = smoothstep(0.67,0.93,gritNoise(groundPoint * 17.0) * 0.77 + soil * 0.23);
         diffuseColor.rgb *= 0.68 + soil * 0.36 + patches * 0.24 - pebbles * 0.21;
+        ${alpine ? '' : `
+          float gap = gritNoise(groundPoint * vec2(.43, .68)) + soil * .32;
+          float sunPatch = smoothstep(.56,.91,gap);
+          diffuseColor.rgb *= mix(vec3(.49,.61,.47),vec3(1.48,1.25,.91),sunPatch);
+        `}
         float detail = gritNoise(groundPoint * 39.0);
         float moss = smoothstep(0.53,0.72,patches + soil * 0.17);
         vec3 tint = ${alpine ? 'vec3(0.73,0.81,0.91)' : 'vec3(0.65,0.86,0.42)'};
@@ -234,7 +240,7 @@ function makeEnvironment(theme) {
   const random = randomSource(206 + theme.length);
   const scene = new T.Scene();
   scene.background = new T.Color(palette.sky);
-  scene.fog = new T.FogExp2(palette.fog, theme === 'forest' ? 0.013 : 0.010);
+  scene.fog = new T.FogExp2(palette.fog, theme === 'forest' ? 0.016 : 0.010);
   addSky(scene, palette, theme);
   scene.add(new T.HemisphereLight(0xfff4da, 0x536675, theme === 'waterfall' ? 2 : 1.61));
   const sunlight = new T.DirectionalLight(palette.sun, theme === 'waterfall' ? 2.25 : 2.70);
@@ -277,10 +283,10 @@ function makeEnvironment(theme) {
   for (let i = 0; i < positions.count; i++) {
     const x = positions.getX(i);
     const z = positions.getZ(i) - 25;
-    const clearing = Math.abs(x - Math.sin(z * 0.1) * 1.8);
+    const clearing = Math.abs(x - (alpine ? Math.sin(z * 0.1) * 1.8 : .46 * Math.sin(-z * .23)));
     const height = heightAt(x, z);
     positions.setXYZ(i, x, height, z);
-    const edge = T.MathUtils.smoothstep(clearing, 2.0, 5.8);
+    const edge = T.MathUtils.smoothstep(clearing, 2.0, alpine ? 5.8 : 3.7);
     const color = new T.Color(palette.path).lerp(new T.Color(palette.ground), edge);
     if (alpine) {
       const drift = Math.sin(x * 0.44 + Math.sin(z * 0.23)) * 0.55 + Math.cos(z * 0.46 + x * 0.24) * 0.45;
@@ -297,13 +303,15 @@ function makeEnvironment(theme) {
 
   const disposeWoodland = makeWoodland(world, random, heightAt, alpine);
 
+  if (!alpine) addGrove(world, heightAt, clock);
+
   const stoneCount = 190;
   const stones = new T.InstancedMesh(rockGeo, material(palette.rock), stoneCount);
   const transform = new T.Object3D();
   for (let i = 0; i < stoneCount; i++) {
     const x = (random() - 0.5) * 82;
     const z = 11 - random() * 108;
-    const scale = Math.abs(x) < 6 ? 0.12 + random() * 0.21 : 0.24 + random() ** 3 * 2.6;
+    const scale = !alpine && Math.abs(x) < 2.9 ? 0.035 : Math.abs(x) < 6 ? 0.12 + random() * 0.21 : 0.24 + random() ** 3 * 2.6;
     transform.position.set(x, heightAt(x, z) - scale * 0.21, z);
     transform.rotation.set(random(), random() * 7, random());
     transform.scale.set(scale * 1.55, scale, scale * 1.2);

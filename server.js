@@ -5,6 +5,8 @@ import { WebSocketServer } from 'ws';
 import { arenas, newMatch, startShot, resolveShot, flightResolveMs, strafe, displayName, IMPACT_SECONDS, PRESENTATION_DELAY_MS } from './public/rules.js';
 
 const files = {
+  '/grove.js': ['public/grove.js', 'text/javascript'],
+  '/grove-data.js': ['public/grove-data.js', 'text/javascript'],
   '/characters.js': ['public/characters.js', 'text/javascript'],
   '/': ['public/index.html', 'text/html'],
   '/style.css': ['public/style.css', 'text/css'],
