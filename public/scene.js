@@ -1,3 +1,4 @@
+import { outfit } from './characters.js';
 import * as T from './three.module.js';
 import { archerBody, DISTANCE, BACKSTOP, LAUNCH_HEIGHT, trajectory, wallContact, crosswind, DRAW_SECONDS } from './rules.js';
 import { makeChargeAudio, makeDisplacementPass, makeEffects } from './effects.js';
@@ -371,23 +372,15 @@ function makeOpponent(world) {
   world.add(rival);
   const dark = 0x192d32;
   const leather = 0x644739;
-  mesh(armor, crownGeo, dark, ...archerBody.torso.center, ...archerBody.torso.radii);
+
   const head = new T.Group();
   head.position.fromArray(archerBody.head.center);
   armor.add(head);
-  mesh(head, crownGeo, 0x253d40, 0, 0, 0, ...archerBody.head.radii);
-  mesh(head, crownGeo, 0x101e25, 0.03, -0.03, 0.29, 0.39, 0.32, 0.19);
-  for (const side of [-1, 1]) {
-    const visor = mesh(head, blockGeo, 0xa8e2cd, 0.03 + side * 0.155, 0, 0.466, 0.19, 0.058, 0.027);
-    visor.rotation.z = side * 0.12;
-  }
   const limbs = archerBody.limbs.map(([from, to, width, glove]) => limb(armor, from, to, width, glove ? leather : dark));
   const boots = [
     mesh(armor, crownGeo, dark, -0.53, 0.19, 0.49, 0.25, 0.19, 0.47),
     mesh(armor, crownGeo, dark, 0.59, 0.18, -0.14, 0.25, 0.18, 0.43)
   ];
-  const sash = limb(armor, [0.30, 3.15, 0.29], [-0.27, 2.19, 0.25], 0.097, 0xa96648);
-  sash.material = sash.material.clone();
   const stuckArrows = [new T.Group(), new T.Group()];
   armor.add(...stuckArrows);
   limb(armor, [-0.38, 2.22, 0.15], [0.40, 2.22, 0.15], 0.115, leather);
@@ -395,7 +388,13 @@ function makeOpponent(world) {
   rivalBow.position.set(0.56, 3.14, 0.45);
   rivalBow.rotation.z = -0.45;
   rivalBow.scale.setScalar(0.82);
-  return { rival, armor, head, sash, stuckArrows, limbs, boots, rivalBow, previousX: null, stride: 0, speed: 0 };
+  const skins = [false,true].map(demon => outfit({armor,head,limbs,boots}, demon));
+  const avatar = { rival, armor, head, setCharacter(index) {
+    skins.forEach((skin,i) => skin.show(i === index));
+    this.skin = skins[index];
+  }, stuckArrows, limbs, boots, rivalBow, previousX: null, stride: 0, speed: 0 };
+  avatar.setCharacter(0);
+  return avatar;
 }
 
 const stepStart = new T.Vector3();
@@ -444,6 +443,7 @@ function poseArms(avatar, time, bowGrip, stringHand, flinch = 0) {
       rivalBow.rotation.set(0.12 + guard * 0.25, sway * 2, -0.45 + speed * 0.045);
     }
   }
+  avatar.skin.animate(time, speed, flinch, Boolean(bowGrip));
   head.rotation.set(bowGrip ? -0.08 : flinch * 0.34, bowGrip ? 0.12 : -speed * 0.055, sway - flinch * 0.23);
 }
 
@@ -502,8 +502,10 @@ function makeBow(world) {
   ]);
   mesh(bow, new T.TubeGeometry(curve, 24, 0.075, 6, false), 0x8a593d, 0, 0, 0);
   mesh(bow, trunkGeo, 0x393528, 0.27, 0, 0.21, 0.105, 0.38, 0.105);
-  const stringGeo = new T.BufferGeometry().setFromPoints([curve.getPoint(0), new T.Vector3(-0.1, 0.02, 0.5), curve.getPoint(1)]);
-  bow.add(new T.Line(stringGeo, new T.LineBasicMaterial({ color: 0xeee0b6 })));
+  const string = new T.LineCurve3(curve.getPoint(0), curve.getPoint(1));
+  mesh(bow, new T.TubeGeometry(string, 1, 0.014, 5, false), 0xeee0b6, 0, 0, 0);
+  // The hand is the pivot for every guard and flinch pose.
+  for (const piece of bow.children) piece.position.sub(new T.Vector3(0.27, 0, 0.21));
   world.add(bow);
   bow.position.set(-0.86, 3.45, 5.5);
   bow.scale.setScalar(0.62);
@@ -643,8 +645,8 @@ export function createView(container, insetFrame) {
     }
     environment.sunlight.shadow.needsUpdate = true;
     positionArchers();
-    rival.sash.material.color.set(opponent ? 0xf1a678 : 0xb8dd72);
-    shooterAvatar.sash.material.color.set(player ? 0xf1a678 : 0xb8dd72);
+    rival.setCharacter(opponent);
+    shooterAvatar.setCharacter(player);
     rival.stuckArrows.forEach((group, index) => { group.visible = index === opponent; });
     rivalShadow.position.set(rival.rival.position.x - 0.30, groundAt(rival.rival.position.x, rival.rival.position.z) + 0.037, rival.rival.position.z + 0.28);
     if (environment.wind) environment.wind.value = crosswind(currentTheme, index);
@@ -1004,7 +1006,7 @@ export function createView(container, insetFrame) {
       return incoming ? receiveView(activeShot, shotTime, aspect) : observerView();
     };
     const primary = receiverMain ? defenderView(camera.aspect) : camera;
-    poseArms(rival, now / 1000, null, null, impactFlinch);
+    poseArms(rival, lowMotion.matches ? 0 : now / 1000, null, null, impactFlinch);
     if (watchingDraw) {
       bow.grip(drawGrip);
       bow.nock(drawHand);
@@ -1014,9 +1016,9 @@ export function createView(container, insetFrame) {
         drawHand.z += release * 0.58;
         drawHand.y += release * 0.12;
       }
-      poseArms(shooterAvatar, now / 1000, drawGrip, drawHand);
+      poseArms(shooterAvatar, lowMotion.matches ? 0 : now / 1000, drawGrip, drawHand);
     } else {
-      poseArms(shooterAvatar, now / 1000);
+      poseArms(shooterAvatar, lowMotion.matches ? 0 : now / 1000);
     }
     if (flightSpeed) chargeAudio.fly(perspectiveSound(arrowTip, primary), flightSpeed);
     else chargeAudio.fly();

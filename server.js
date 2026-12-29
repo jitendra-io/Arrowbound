@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws';
 import { arenas, newMatch, startShot, resolveShot, flightResolveMs, strafe, displayName, IMPACT_SECONDS, PRESENTATION_DELAY_MS } from './public/rules.js';
 
 const files = {
+  '/characters.js': ['public/characters.js', 'text/javascript'],
   '/': ['public/index.html', 'text/html'],
   '/style.css': ['public/style.css', 'text/css'],
   '/main.js': ['public/main.js', 'text/javascript'],
